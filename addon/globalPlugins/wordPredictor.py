@@ -1411,7 +1411,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			f"role {str(obj.role).split('.')[-1].lower()}, "
 			f"window class {getattr(obj, 'windowClassName', '') or 'unknown'}, "
 			f"states {states or 'none'}, "
-			f"prediction {'allowed' if self._can_predict(obj) else 'not allowed'}"
+			f"prediction {'allowed' if self._can_predict(obj) else 'not allowed'}",
 		)
 
 	@scriptHandler.script(

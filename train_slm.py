@@ -107,12 +107,16 @@ class NextWordDataset(Dataset):
 # ── Model ─────────────────────────────────────────────────────────
 
 class NextWordLSTM(nn.Module):
-    def __init__(self, vocab_size: int, embed_dim: int = 128, hidden_dim: int = 128,
-                 num_layers: int = 1, dropout: float = 0.2):
+    def __init__(
+        self, vocab_size: int, embed_dim: int = 128, hidden_dim: int = 128,
+        num_layers: int = 1, dropout: float = 0.2,
+    ):
         super().__init__()
         self.embedding = nn.Embedding(vocab_size, embed_dim, padding_idx=0)
-        self.lstm = nn.LSTM(embed_dim, hidden_dim, num_layers,
-                            batch_first=True, dropout=dropout if num_layers > 1 else 0)
+        self.lstm = nn.LSTM(
+            embed_dim, hidden_dim, num_layers,
+            batch_first=True, dropout=dropout if num_layers > 1 else 0,
+        )
         self.dropout = nn.Dropout(dropout)
         self.fc = nn.Linear(hidden_dim, vocab_size)
 
@@ -193,11 +197,13 @@ def export_onnx(model, vocab, context_len, embed_dim, output_path, device):
     # Also save vocabulary
     vocab_path = output_path.replace('.onnx', '_vocab.json')
     with open(vocab_path, 'w') as f:
-        json.dump({
-            'word2idx': vocab['word2idx'],
-            'context_len': context_len,
-            'embed_dim': embed_dim,
-        }, f)
+        json.dump(
+            {
+                'word2idx': vocab['word2idx'],
+                'context_len': context_len,
+                'embed_dim': embed_dim,
+            }, f,
+        )
     print(f"Saved vocabulary to {vocab_path}")
 
 
@@ -205,32 +211,58 @@ def export_onnx(model, vocab, context_len, embed_dim, output_path, device):
 
 def main():
     parser = argparse.ArgumentParser(description="Train SLM for WordPredictor")
-    parser.add_argument('--corpus-dir', default='data/corpus',
-                        help='Directory with .txt files')
-    parser.add_argument('--token-file', default=None,
-                        help='Pre-tokenized space-separated text file (alternative to corpus-dir)')
-    parser.add_argument('--max-tokens', type=int, default=None,
-                        help='Cap the number of tokens used (for CPU training time control)')
-    parser.add_argument('--epochs', type=int, default=5,
-                        help='Number of training epochs')
-    parser.add_argument('--embed-dim', type=int, default=128,
-                        help='Embedding dimension')
-    parser.add_argument('--hidden-dim', type=int, default=128,
-                        help='LSTM hidden dimension')
-    parser.add_argument('--num-layers', type=int, default=1,
-                        help='Number of LSTM layers')
-    parser.add_argument('--context-len', type=int, default=4,
-                        help='Number of context words')
-    parser.add_argument('--batch-size', type=int, default=256,
-                        help='Training batch size')
-    parser.add_argument('--lr', type=float, default=0.001,
-                        help='Learning rate')
-    parser.add_argument('--max-vocab', type=int, default=20000,
-                        help='Maximum vocabulary size')
-    parser.add_argument('--output', default='data/wordpredictor_slm.onnx',
-                        help='Output ONNX model path')
-    parser.add_argument('--device', default='auto',
-                        help='Device: auto, cpu, cuda')
+    parser.add_argument(
+        '--corpus-dir', default='data/corpus',
+        help='Directory with .txt files',
+    )
+    parser.add_argument(
+        '--token-file', default=None,
+        help='Pre-tokenized space-separated text file (alternative to corpus-dir)',
+    )
+    parser.add_argument(
+        '--max-tokens', type=int, default=None,
+        help='Cap the number of tokens used (for CPU training time control)',
+    )
+    parser.add_argument(
+        '--epochs', type=int, default=5,
+        help='Number of training epochs',
+    )
+    parser.add_argument(
+        '--embed-dim', type=int, default=128,
+        help='Embedding dimension',
+    )
+    parser.add_argument(
+        '--hidden-dim', type=int, default=128,
+        help='LSTM hidden dimension',
+    )
+    parser.add_argument(
+        '--num-layers', type=int, default=1,
+        help='Number of LSTM layers',
+    )
+    parser.add_argument(
+        '--context-len', type=int, default=4,
+        help='Number of context words',
+    )
+    parser.add_argument(
+        '--batch-size', type=int, default=256,
+        help='Training batch size',
+    )
+    parser.add_argument(
+        '--lr', type=float, default=0.001,
+        help='Learning rate',
+    )
+    parser.add_argument(
+        '--max-vocab', type=int, default=20000,
+        help='Maximum vocabulary size',
+    )
+    parser.add_argument(
+        '--output', default='data/wordpredictor_slm.onnx',
+        help='Output ONNX model path',
+    )
+    parser.add_argument(
+        '--device', default='auto',
+        help='Device: auto, cpu, cuda',
+    )
     args = parser.parse_args()
 
     # Device
@@ -336,14 +368,16 @@ def main():
         if val_acc > best_val_acc:
             best_val_acc = val_acc
             # Save checkpoint
-            torch.save({
-                'epoch': epoch,
-                'model_state_dict': model.state_dict(),
-                'optimizer_state_dict': optimizer.state_dict(),
-                'val_acc': val_acc,
-                'word2idx': word2idx,
-                'args': vars(args),
-            }, 'data/slm_checkpoint.pt')
+            torch.save(
+                {
+                    'epoch': epoch,
+                    'model_state_dict': model.state_dict(),
+                    'optimizer_state_dict': optimizer.state_dict(),
+                    'val_acc': val_acc,
+                    'word2idx': word2idx,
+                    'args': vars(args),
+                }, 'data/slm_checkpoint.pt',
+            )
 
     print(f"Best validation accuracy: {best_val_acc:.2%}")
 

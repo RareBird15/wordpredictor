@@ -105,7 +105,7 @@ _OrtCreateSessionOptionsFunc = ctypes.CFUNCTYPE(c_void_p, POINTER(c_void_p))
 _OrtSetSessionGraphOptimizationLevelFunc = ctypes.CFUNCTYPE(c_void_p, c_void_p, c_int)
 _OrtCreateRunOptionsFunc = ctypes.CFUNCTYPE(c_void_p, POINTER(c_void_p))
 _OrtCreateTensorWithDataAsOrtValueFunc = ctypes.CFUNCTYPE(
-	c_void_p, c_void_p, c_void_p, c_size_t, POINTER(c_longlong), c_size_t, c_int, POINTER(c_void_p)
+	c_void_p, c_void_p, c_void_p, c_size_t, POINTER(c_longlong), c_size_t, c_int, POINTER(c_void_p),
 )
 _OrtGetTensorMutableDataFunc = ctypes.CFUNCTYPE(c_void_p, c_void_p, POINTER(c_void_p))
 _OrtRunFunc = ctypes.CFUNCTYPE(
@@ -272,7 +272,7 @@ class OnnxLstmPredictor:
 
 		# Disable graph optimizations for faster load
 		set_opt = _get_func(
-			self._api_ptr, _IDX_SetSessionGraphOptimizationLevel, _OrtSetSessionGraphOptimizationLevelFunc
+			self._api_ptr, _IDX_SetSessionGraphOptimizationLevel, _OrtSetSessionGraphOptimizationLevelFunc,
 		)
 		status = set_opt(opts_ptr, ORT_DISABLE_ALL)
 		self._check_status(status)
@@ -361,7 +361,7 @@ class OnnxLstmPredictor:
 
 		input_tensor = c_void_p()
 		create_tensor = _get_func(
-			self._api_ptr, _IDX_CreateTensorWithDataAsOrtValue, _OrtCreateTensorWithDataAsOrtValueFunc
+			self._api_ptr, _IDX_CreateTensorWithDataAsOrtValue, _OrtCreateTensorWithDataAsOrtValueFunc,
 		)
 		status = create_tensor(
 			self._ort_memory_info,

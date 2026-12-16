@@ -4,6 +4,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from typing import Any, cast
 
 
 class Role(enum.Enum):
@@ -21,45 +22,45 @@ class State(enum.Enum):
 
 
 def install_nvda_stubs():
-	api = types.ModuleType("api")
+	api = cast(Any, types.ModuleType("api"))
 	api.getFocusObject = lambda: None
 
-	config = types.ModuleType("config")
+	config = cast(Any, types.ModuleType("config"))
 
 	class FakeConfig(dict):
-		pass
+		spec: dict[str, Any]
 
 	config.conf = FakeConfig(wordPredictor={})
 	config.conf.spec = {}
 	config.getUserConfigPath = lambda: "."
 
-	global_plugin_handler = types.ModuleType("globalPluginHandler")
+	global_plugin_handler = cast(Any, types.ModuleType("globalPluginHandler"))
 	global_plugin_handler.GlobalPlugin = object
 
-	gui = types.ModuleType("gui")
-	settings_dialogs = types.ModuleType("gui.settingsDialogs")
+	gui = cast(Any, types.ModuleType("gui"))
+	settings_dialogs = cast(Any, types.ModuleType("gui.settingsDialogs"))
 	settings_dialogs.SettingsPanel = object
 	settings_dialogs.NVDASettingsDialog = types.SimpleNamespace(categoryClasses=[])
 	gui.settingsDialogs = settings_dialogs
 
-	script_handler = types.ModuleType("scriptHandler")
+	script_handler = cast(Any, types.ModuleType("scriptHandler"))
 	script_handler.script = lambda **kwargs: (lambda func: func)
 
-	tones = types.ModuleType("tones")
+	tones = cast(Any, types.ModuleType("tones"))
 	tones.beep = lambda *args: None
 
-	ui = types.ModuleType("ui")
+	ui = cast(Any, types.ModuleType("ui"))
 	ui.message = lambda message: None
 
-	wx = types.ModuleType("wx")
+	wx = cast(Any, types.ModuleType("wx"))
 	wx.CallLater = lambda delay, func: func()
 
-	control_types = types.ModuleType("controlTypes")
+	control_types = cast(Any, types.ModuleType("controlTypes"))
 	control_types.Role = Role
 	control_types.State = State
 
-	nvda_objects = types.ModuleType("NVDAObjects")
-	behaviors = types.ModuleType("NVDAObjects.behaviors")
+	nvda_objects = cast(Any, types.ModuleType("NVDAObjects"))
+	behaviors = cast(Any, types.ModuleType("NVDAObjects.behaviors"))
 	behaviors.Terminal = type("Terminal", (), {})
 	behaviors.EditableText = type("EditableText", (), {})
 	nvda_objects.behaviors = behaviors
@@ -78,13 +79,14 @@ def install_nvda_stubs():
 			"controlTypes": control_types,
 			"NVDAObjects": nvda_objects,
 			"NVDAObjects.behaviors": behaviors,
-		}
+		},
 	)
 
 
 install_nvda_stubs()
 MODULE_PATH = Path(__file__).resolve().parents[1] / "addon" / "globalPlugins" / "wordPredictor.py"
 spec = importlib.util.spec_from_file_location("word_predictor_under_test", MODULE_PATH)
+assert spec is not None and spec.loader is not None
 word_predictor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(word_predictor)
 
@@ -106,7 +108,7 @@ class FakeObject:
 		self.appModule = FakeAppModule(app_name)
 		self.role = role
 		self.states = set(states)
-		self.treeInterceptor = None
+		self.treeInterceptor: Any = None
 		self.windowClassName = window_class
 		self.parent = parent
 
@@ -125,7 +127,7 @@ def make_plugin():
 class AppListTests(unittest.TestCase):
 	def test_exe_and_path_entries_match_nvda_app_names(self):
 		parsed = word_predictor.GlobalPlugin._parse_app_list(
-			r"winword.exe, C:\Program Files\Microsoft Office\OUTLOOK.EXE; vipmud"
+			r"winword.exe, C:\Program Files\Microsoft Office\OUTLOOK.EXE; vipmud",
 		)
 		self.assertEqual(parsed, frozenset({"winword", "outlook", "vipmud"}))
 

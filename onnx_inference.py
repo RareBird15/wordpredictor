@@ -7,7 +7,7 @@ instead of 40MB for the full Python package).
 
 Usage:
     from onnx_inference import OnnxPredictor
-    
+
     predictor = OnnxPredictor("data/wordpredictor_slm.onnx", "data/wordpredictor_slm_vocab.json")
     predictions = predictor.predict(["i", "need", "to", "schedule"], top_k=5)
     # Returns: [("a", 0.15), ("an", 0.12), ("the", 0.10), ...]
@@ -90,7 +90,7 @@ class OnnxPredictor:
         except ImportError:
             raise RuntimeError(
                 "onnxruntime Python package not available. "
-                "The ctypes implementation is pending — see comments in source."
+                "The ctypes implementation is pending — see comments in source.",
             )
 
     def predict(self, context_words: list[str], top_k: int = 5) -> list[tuple[str, float]]:
