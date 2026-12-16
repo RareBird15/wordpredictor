@@ -384,17 +384,14 @@ class KneserNeyModel:
 						if not already:
 							matching.append((word, count))
 
-		# Global bigram scan as fallback for words that might follow
-		# any word and start with the partial
-		if len(matching) < 3:
-			for prev_word, nexts in self._bigrams.items():
-				for word, count in nexts.items():
-					if word.startswith(partial_lower):
-						already = any(w == word for w, _ in matching)
-						if not already:
-							matching.append((word, count))
-				if len(matching) >= 10:
-					break
+		# Global vocabulary scan as fallback. Scan the whole vocabulary
+		# rather than stopping after the first few dictionary-order hits,
+		# which could miss the best completions entirely.
+		if len(matching) < max_predictions:
+			known = {word for word, _ in matching}
+			for word, count in self._continuation_counts.items():
+				if word.startswith(partial_lower) and word not in known:
+					matching.append((word, count))
 
 		matching.sort(key=lambda x: x[1], reverse=True)
 		return [w for w, _ in matching[:max_predictions]]
@@ -425,14 +422,13 @@ class KneserNeyModel:
 					if word.startswith(partial_lower):
 						candidates.add(word)
 
-		# Global bigram scan as fallback
-		if len(candidates) < 3:
-			for prev_word, nexts in self._bigrams.items():
-				for word in nexts:
-					if word.startswith(partial_lower):
-						candidates.add(word)
-				if len(candidates) >= 10:
-					break
+		# Global vocabulary scan as fallback. Do not stop after the
+		# first few dictionary-order matches; the best completion may
+		# appear much later in the vocabulary.
+		if len(candidates) < max_predictions:
+			for word in self._continuation_counts:
+				if word.startswith(partial_lower):
+					candidates.add(word)
 
 		if not candidates:
 			return []
@@ -478,12 +474,35 @@ DEFAULT_CONFIG = {
 	"maxPredictions": 5,
 	"beepBeforePredictions": True,
 	"announceAutomaticPredictions": True,
+	"announcePartialPredictions": False,
 	"learningEnabled": True,
 	"disableInTerminals": True,
+	"appListMode": "allExceptExcluded",
+	"allowedApps": "",
 	"disabledApps": "",
 	"useSmoothing": True,
 	"useLstm": False,
 }
+
+# Registering a config spec gives NVDA typed defaults and validation
+# instead of leaving every value as an unvalidated string.
+CONFIG_SPEC = {
+	"enabled": "boolean(default=true)",
+	"maxPredictions": "integer(default=5,min=1,max=10)",
+	"beepBeforePredictions": "boolean(default=true)",
+	"announceAutomaticPredictions": "boolean(default=true)",
+	"announcePartialPredictions": "boolean(default=false)",
+	"learningEnabled": "boolean(default=true)",
+	"disableInTerminals": "boolean(default=true)",
+	"appListMode": "string(default=allExceptExcluded)",
+	"allowedApps": "string(default='')",
+	"disabledApps": "string(default='')",
+	"useSmoothing": "boolean(default=true)",
+	"useLstm": "boolean(default=false)",
+}
+
+APP_LIST_ALL_EXCEPT_EXCLUDED = "allExceptExcluded"
+APP_LIST_ONLY_ALLOWED = "onlyAllowed"
 
 # Script category for NVDA Input Gestures dialog
 SCRIPT_CATEGORY = "Word Predictor"
@@ -596,15 +615,27 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		self.beepCheckbox.SetValue(self._to_bool(settings.get("beepBeforePredictions", True)))
 		sizer.Add(self.beepCheckbox, border=10, flag=wx.BOTTOM)
 
-		# Announce automatic predictions
+		# Announce automatic predictions. This is speech only; the beep
+		# is controlled separately above, so speech without a beep is
+		# simply: this on, beep off.
 		self.announceAutomaticCheckbox = wx.CheckBox(
 			self,
-			label="Announce automatic predictions (beep and speech after each word)",
+			label="Automatically speak next-word predictions after each word",
 		)
 		self.announceAutomaticCheckbox.SetValue(
 			self._to_bool(settings.get("announceAutomaticPredictions", True)),
 		)
 		sizer.Add(self.announceAutomaticCheckbox, border=10, flag=wx.BOTTOM)
+
+		# Speak partial-word suggestions as they refine while typing.
+		self.announcePartialCheckbox = wx.CheckBox(
+			self,
+			label="Automatically speak partial-word suggestions as I type",
+		)
+		self.announcePartialCheckbox.SetValue(
+			self._to_bool(settings.get("announcePartialPredictions", False), default=False),
+		)
+		sizer.Add(self.announcePartialCheckbox, border=10, flag=wx.BOTTOM)
 
 		# Learning enabled
 		self.learningCheckbox = wx.CheckBox(self, label="Learn from my writing")
@@ -633,39 +664,81 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		self.terminalCheckbox.SetValue(self._to_bool(settings.get("disableInTerminals", True)))
 		sizer.Add(self.terminalCheckbox, border=10, flag=wx.BOTTOM)
 
-		# Custom app exclusion list
+		# Application lists. The default keeps the old behavior: work
+		# everywhere except excluded apps. The other mode is an allowlist
+		# for people who only want prediction in chosen applications.
 		sizer.Add(
-			wx.StaticText(self, label="Disable prediction in these applications:"),
+			wx.StaticText(self, label="Applications where prediction works:"),
 			border=10,
 			flag=wx.TOP | wx.BOTTOM,
 		)
+		self.appListModeChoice = wx.Choice(
+			self,
+			choices=[
+				"All applications except the excluded list",
+				"Only applications in the allowed list",
+			],
+		)
+		self.appListModeChoice.SetSelection(
+			1 if settings.get("appListMode") == APP_LIST_ONLY_ALLOWED else 0,
+		)
+		sizer.Add(self.appListModeChoice, border=10, flag=wx.BOTTOM)
 		sizer.Add(
 			wx.StaticText(
 				self,
-				label="Enter app names separated by commas (e.g. vipmud, mushclient). Names are case-insensitive.",
+				label="Enter app names separated by commas. winword, winword.exe, and a full path all work. For a browser, the browser name covers every site in that browser.",
 			),
 			border=5,
 			flag=wx.BOTTOM,
 		)
+		sizer.Add(wx.StaticText(self, label="Allowed applications:"), border=5, flag=wx.BOTTOM)
+		self.allowedAppsText = wx.TextCtrl(
+			self,
+			value=str(settings.get("allowedApps", "")),
+			size=(400, -1),
+		)
+		sizer.Add(self.allowedAppsText, border=5, flag=wx.EXPAND | wx.BOTTOM)
+		self.addLastAppToAllowedButton = wx.Button(
+			self,
+			label="Add last used application to allowed list",
+		)
+		self.addLastAppToAllowedButton.Bind(
+			wx.EVT_BUTTON,
+			lambda event: self._add_last_app(self.allowedAppsText),
+		)
+		sizer.Add(self.addLastAppToAllowedButton, border=10, flag=wx.BOTTOM)
+
+		sizer.Add(wx.StaticText(self, label="Excluded applications:"), border=5, flag=wx.BOTTOM)
 		self.disabledAppsText = wx.TextCtrl(
 			self,
 			value=str(settings.get("disabledApps", "")),
 			size=(400, -1),
 		)
-		sizer.Add(self.disabledAppsText, border=10, flag=wx.EXPAND | wx.BOTTOM)
+		sizer.Add(self.disabledAppsText, border=5, flag=wx.EXPAND | wx.BOTTOM)
+		self.addLastAppToExcludedButton = wx.Button(
+			self,
+			label="Add last used application to excluded list",
+		)
+		self.addLastAppToExcludedButton.Bind(
+			wx.EVT_BUTTON,
+			lambda event: self._add_last_app(self.disabledAppsText),
+		)
+		sizer.Add(self.addLastAppToExcludedButton, border=10, flag=wx.BOTTOM)
 
-	def _onDisabledAppsKeyDown(self, event):
-		"""Intercept Enter key in the disabled apps edit box to insert a
-		newline instead of letting the dialog's default OK button activate."""
-		key_code = event.GetKeyCode()
-		if key_code in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
-			# Insert a newline at the cursor position
-			text_ctrl = event.GetEventObject()
-			text_ctrl.WriteText("\n")
-			# Don't skip the event — we handled it
+	def _add_last_app(self, text_ctrl):
+		"""Append the last non-NVDA app the plugin saw to a list field."""
+		plugin = SettingsPanel._plugin
+		app_name = getattr(plugin, "_last_app_name", "") if plugin else ""
+		if not app_name:
+			ui.message("No application recorded yet. Use the application first, then reopen settings.")
 			return
-		# Let all other keys pass through normally
-		event.Skip()
+		existing = GlobalPlugin._parse_app_list(text_ctrl.GetValue())
+		if app_name in existing:
+			ui.message(f"{app_name} is already in this list")
+			return
+		current = text_ctrl.GetValue().strip()
+		text_ctrl.SetValue(f"{current}, {app_name}" if current else app_name)
+		ui.message(f"Added {app_name}")
 
 	def onSave(self):
 		"""Save settings when the user clicks OK or Apply."""
@@ -674,30 +747,23 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		settings["maxPredictions"] = int(self.predictionsSpinner.GetValue())
 		settings["beepBeforePredictions"] = self.beepCheckbox.IsChecked()
 		settings["announceAutomaticPredictions"] = self.announceAutomaticCheckbox.IsChecked()
+		settings["announcePartialPredictions"] = self.announcePartialCheckbox.IsChecked()
 		settings["learningEnabled"] = self.learningCheckbox.IsChecked()
 		settings["useSmoothing"] = self.smoothingCheckbox.IsChecked()
 		if _ONNX_AVAILABLE:
 			settings["useLstm"] = self.lstmCheckbox.IsChecked()
 		settings["disableInTerminals"] = self.terminalCheckbox.IsChecked()
+		settings["appListMode"] = (
+			APP_LIST_ONLY_ALLOWED
+			if self.appListModeChoice.GetSelection() == 1
+			else APP_LIST_ALL_EXCEPT_EXCLUDED
+		)
+		settings["allowedApps"] = self.allowedAppsText.GetValue()
 		settings["disabledApps"] = self.disabledAppsText.GetValue()
 
 		# Apply settings to the running plugin
 		if SettingsPanel._plugin:
-			SettingsPanel._plugin._enabled = self._to_bool(settings.get("enabled", True))
-			SettingsPanel._plugin._max_predictions = self._to_int(settings.get("maxPredictions", 5))
-			SettingsPanel._plugin._beep_enabled = self._to_bool(settings.get("beepBeforePredictions", True))
-			SettingsPanel._plugin._announce_automatic = self._to_bool(
-				settings.get("announceAutomaticPredictions", True),
-			)
-			SettingsPanel._plugin._learning_enabled = self._to_bool(settings.get("learningEnabled", True))
-			SettingsPanel._plugin._model.set_smoothing(self._to_bool(settings.get("useSmoothing", True)))
-			SettingsPanel._plugin._use_lstm = self._to_bool(settings.get("useLstm", False))
-			SettingsPanel._plugin._disable_in_terminals = self._to_bool(
-				settings.get("disableInTerminals", True),
-			)
-			SettingsPanel._plugin._disabled_app_names = SettingsPanel._plugin._parse_disabled_apps(
-				settings.get("disabledApps", ""),
-			)
+			SettingsPanel._plugin._refresh_settings()
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
@@ -715,50 +781,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	# Minimum characters before partial-word prediction kicks in
 	MIN_PARTIAL_LENGTH = 2
 
-	# Minimum interval between partial-word predictions (in characters typed)
-	PARTIAL_PREDICTION_INTERVAL = 2
-
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
 		# Set plugin reference for the settings panel
 		SettingsPanel._plugin = self
-		# Initialize config with defaults if not present
-		if CONFIG_KEY not in config.conf:
-			config.conf[CONFIG_KEY] = DEFAULT_CONFIG.copy()
-		settings = config.conf[CONFIG_KEY]
+		config.conf.spec[CONFIG_KEY] = CONFIG_SPEC
 
-		# Convert config values to proper types (NVDA config stores as strings)
-		def to_bool(val, default=True):
-			if isinstance(val, bool):
-				return val
-			if isinstance(val, str):
-				return val.lower() in ("true", "1", "yes")
-			return default
-
-		def to_int(val, default=5):
-			try:
-				return int(val)
-			except (TypeError, ValueError):
-				return default
-
-		self._enabled = to_bool(settings.get("enabled", True))
 		self._word_buffer = []  # Last 8 completed words (supports LSTM context window)
 		self._current_word = ""  # Word currently being typed
 		self._predictions = []  # Current list of predictions
 		self._partial_predictions = []  # Predictions for partial word
-		self._max_predictions = to_int(settings.get("maxPredictions", 5))
-		self._beep_enabled = to_bool(settings.get("beepBeforePredictions", True))
-		self._announce_automatic = to_bool(settings.get("announceAutomaticPredictions", True))
-		self._learning_enabled = to_bool(settings.get("learningEnabled", True))
-		self._disable_in_terminals = to_bool(settings.get("disableInTerminals", True))
-		self._disabled_app_names = self._parse_disabled_apps(
-			settings.get("disabledApps", ""),
-		)
-		self._terminal_cache = {}  # Cache for terminal/disabled app detection
-		self._model = KneserNeyModel(
-			use_smoothing=to_bool(settings.get("useSmoothing", True)),
-		)
-		self._use_lstm = to_bool(settings.get("useLstm", False))
+		self._terminal_cache = {}  # Cache for terminal detection
+		self._model = KneserNeyModel()
+		self._last_app_name = ""
+		self._prediction_app_name = ""
+		self._partial_announce_generation = 0
+		self._last_announced_partials = []
+		self._inserting_prediction = False
+		self._refresh_settings()
 		self._lstm_predictor = None
 		if _ONNX_AVAILABLE:
 			# Paths relative to the add-on directory
@@ -772,73 +812,176 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					self._lstm_predictor = None
 		self._save_lock = threading.Lock()
 		self._dirty = False  # True when n-grams have been modified
-		self._chars_since_partial = 0  # Characters typed since last partial prediction
 		self._last_ending_char = None  # Last punctuation that ended a word (for spacing/capitalization)
 		# Register settings panel with NVDA
 		gui.settingsDialogs.NVDASettingsDialog.categoryClasses.append(SettingsPanel)
 		# Load n-grams
 		self._load_ngrams()
 
-	def _is_edit_field(self):
-		"""Check if the currently focused object is an editable text field.
+	def _refresh_settings(self):
+		"""Load typed settings from NVDA config into cached fields."""
+		settings = config.conf[CONFIG_KEY]
 
-		NVDA assigns ROLE_EDITABLETEXT to edit fields, document areas,
-		and other text input controls. This catches standard edit fields,
-		rich text editors, document content areas, and most text inputs.
+		def to_bool(val, default=True):
+			if isinstance(val, bool):
+				return val
+			if isinstance(val, str):
+				return val.lower() in ("true", "1", "yes")
+			return default
 
-		For browse mode documents (web pages, emails), NVDA uses a
-		virtual buffer with its own editable text role, so predictions
-		will work in those contexts too.
+		try:
+			max_predictions = int(settings.get("maxPredictions", 5))
+		except (TypeError, ValueError):
+			max_predictions = 5
+		self._enabled = to_bool(settings.get("enabled", True))
+		self._max_predictions = max(1, min(10, max_predictions))
+		self._beep_enabled = to_bool(settings.get("beepBeforePredictions", True))
+		self._announce_automatic = to_bool(settings.get("announceAutomaticPredictions", True))
+		self._announce_partial = to_bool(
+			settings.get("announcePartialPredictions", False),
+			default=False,
+		)
+		self._learning_enabled = to_bool(settings.get("learningEnabled", True))
+		self._disable_in_terminals = to_bool(settings.get("disableInTerminals", True))
+		self._app_list_mode = (
+			APP_LIST_ONLY_ALLOWED
+			if settings.get("appListMode") == APP_LIST_ONLY_ALLOWED
+			else APP_LIST_ALL_EXCEPT_EXCLUDED
+		)
+		self._allowed_app_names = self._parse_app_list(settings.get("allowedApps", ""))
+		self._disabled_app_names = self._parse_app_list(settings.get("disabledApps", ""))
+		self._model.set_smoothing(to_bool(settings.get("useSmoothing", True)))
+		self._use_lstm = to_bool(settings.get("useLstm", False), default=False)
+		self._clear_prediction_state()
 
-		Returns True if the focused object is an editable text field.
+	def _clear_prediction_state(self):
+		"""Forget the current word and suggestions, e.g. after focus moves."""
+		self._current_word = ""
+		self._predictions = []
+		self._partial_predictions = []
+		self._prediction_app_name = ""
+		self._last_announced_partials = []
+		self._partial_announce_generation += 1
+
+	@staticmethod
+	def _normalize_app_name(raw):
+		"""Normalize an app name from NVDA or from user-entered text.
+
+		NVDA reports names such as ``winword``. Users reasonably enter
+		``winword.exe`` or a full path, so accept all of those forms.
+		"""
+		if not isinstance(raw, str):
+			return ""
+		name = raw.strip().strip('"').strip("'").strip()
+		name = name.replace("\\", "/").rstrip("/")
+		name = name.rsplit("/", 1)[-1].strip().lower()
+		if name.endswith(".exe"):
+			name = name[:-4]
+		return name
+
+	@classmethod
+	def _parse_app_list(cls, raw):
+		"""Parse comma, semicolon, or newline separated app names."""
+		if not raw or not isinstance(raw, str):
+			return frozenset()
+		names = set()
+		for item in raw.replace("\n", ",").replace(";", ",").split(","):
+			item = item.strip()
+			if item and not item.startswith("#"):
+				name = cls._normalize_app_name(item)
+				if name:
+					names.add(name)
+		return frozenset(names)
+
+	# Backward-compatible name used by older code paths/tests.
+	_parse_disabled_apps = _parse_app_list
+
+	def _current_app_name(self, obj=None):
+		try:
+			obj = obj or api.getFocusObject()
+			if not obj or not obj.appModule:
+				return ""
+			return self._normalize_app_name(obj.appModule.appName)
+		except Exception:
+			return ""
+
+	def _is_edit_field(self, obj=None):
+		"""Return True only for a genuinely editable, non-protected field.
+
+		Windows 11 Notepad and some other UIA editors expose the editing
+		area as a document without an editable state, even though NVDA
+		classifies the object with its EditableText behavior. Check that
+		behavior as well as role/state. Also check the focus object and
+		nearby parents because typed-character events can arrive on a
+		wrapper object. Never predict or learn in read-only or
+		password/protected fields, and do not treat browse mode as typing.
 		"""
 		try:
-			obj = api.getFocusObject()
-			if not obj:
-				return False
-			from controlTypes import Role
+			from controlTypes import Role, State
+			from NVDAObjects.behaviors import EditableText
 
-			if obj.role == Role.EDITABLETEXT:
-				return True
-			# Also check the tree interceptor (browse mode documents like
-			# web pages and emails where you can type in text areas)
-			ti = obj.treeInterceptor
-			if ti and hasattr(ti, "role") and ti.role == Role.EDITABLETEXT:
-				return True
+			candidates = []
+			for candidate in (obj, api.getFocusObject()):
+				if candidate is not None and candidate not in candidates:
+					candidates.append(candidate)
+			expanded = []
+			for candidate in candidates:
+				current = candidate
+				for _ in range(5):
+					if current is None or current in expanded:
+						break
+					expanded.append(current)
+					current = getattr(current, "parent", None)
+
+			for candidate in expanded:
+				states = getattr(candidate, "states", set()) or set()
+				if State.READONLY in states or State.PROTECTED in states:
+					continue
+				tree_interceptor = getattr(candidate, "treeInterceptor", None)
+				if tree_interceptor is not None and not getattr(
+					tree_interceptor,
+					"passThrough",
+					True,
+				):
+					continue
+				if isinstance(candidate, EditableText):
+					return True
+				if getattr(candidate, "role", None) == Role.EDITABLETEXT:
+					return True
+				editable_roles = {
+					getattr(Role, name)
+					for name in ("DOCUMENT", "COMBOBOX", "TEXTFRAME")
+					if hasattr(Role, name)
+				}
+				if candidate.role in editable_roles and State.EDITABLE in states:
+					return True
+				# Modern Notepad's RichEdit document can omit both the
+				# editable-text role and editable state.
+				if (
+					self._current_app_name(candidate) == "notepad"
+					and getattr(candidate, "windowClassName", "") in ("Edit", "RichEditD2DPT")
+					and getattr(candidate, "role", None) == Role.DOCUMENT
+				):
+					return True
 			return False
 		except Exception:
 			return False
 
-	def _is_terminal(self):
-		"""Check if the currently focused application is a terminal.
-
-		Uses two detection methods:
-		1. NVDA's own Terminal class classification (catches any terminal
-		   NVDA already knows about, including ones not in our list).
-		2. App name matching against TERMINAL_APP_NAMES (catches terminals
-		   that NVDA might not classify but are known terminal emulators).
-
-		Results are cached per app name to avoid repeated lookups.
-		Returns True if in a terminal and disableInTerminals is enabled.
-		"""
+	def _is_terminal(self, obj=None):
+		"""Check if the focused application is a terminal."""
 		if not self._disable_in_terminals:
 			return False
 		try:
-			obj = api.getFocusObject()
+			obj = obj or api.getFocusObject()
 			if not obj:
 				return False
-			# Check NVDA's own Terminal classification first
 			from NVDAObjects.behaviors import Terminal
 
 			if isinstance(obj, Terminal):
 				return True
-			# Check app name against known terminal list
-			if not obj.appModule:
+			app_name = self._current_app_name(obj)
+			if not app_name:
 				return False
-			app_name = obj.appModule.appName.lower()
-			if not isinstance(app_name, str):
-				return False
-			# Check cache
 			cached = self._terminal_cache.get(app_name)
 			if cached is not None:
 				return cached
@@ -848,59 +991,33 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			return False
 
-	@staticmethod
-	def _parse_disabled_apps(raw):
-		"""Parse the user's disabled-apps text into a frozenset of names.
-
-		Accepts app names separated by commas or newlines. Names are
-		lowercased and stripped. Blank entries are ignored.
-		"""
-		if not raw or not isinstance(raw, str):
-			return frozenset()
-		names = set()
-		# Split on commas and/or newlines to support both formats
-		for item in raw.replace("\n", ",").split(","):
-			item = item.strip().lower()
-			if item and not item.startswith("#"):
-				names.add(item)
-		return frozenset(names)
-
-	def _should_disable(self):
-		"""Check if prediction should be disabled in the current app.
-
-		Returns True if the focused app is a terminal (and terminal
-		detection is on) OR if it's in the user's custom exclusion list.
-		"""
-		if self._is_terminal():
+	def _should_disable(self, obj=None):
+		"""Apply terminal, excluded-list, and allowed-list rules."""
+		obj = obj or api.getFocusObject()
+		if self._is_terminal(obj):
 			return True
-		return self._is_user_disabled_app()
+		app_name = self._current_app_name(obj)
+		if app_name and app_name in self._disabled_app_names:
+			return True
+		if self._app_list_mode == APP_LIST_ONLY_ALLOWED:
+			return app_name not in self._allowed_app_names
+		return False
 
-	def _is_user_disabled_app(self):
-		"""Check if the focused app is in the user's custom exclusion list.
+	def _can_predict(self, obj=None):
+		"""One gate for typing, on-demand prediction, and acceptance."""
+		return bool(self._enabled and not self._should_disable(obj) and self._is_edit_field(obj))
 
-		Uses the same app-name cache as terminal detection. Returns
-		True if the app matches one of the names the user entered in
-		Settings > Word Predictor > "Disable prediction in these apps".
-		"""
-		if not self._disabled_app_names:
-			return False
+	def event_gainFocus(self, obj, nextHandler):
+		"""Track the last real app and drop stale suggestions on focus change."""
 		try:
-			obj = api.getFocusObject()
-			if not obj or not obj.appModule:
-				return False
-			app_name = obj.appModule.appName
-			if not isinstance(app_name, str):
-				return False
-			app_name = app_name.lower()
-			# Reuse the terminal cache since both check the same app
-			cached = self._terminal_cache.get(app_name)
-			if cached is not None:
-				# Cache stores terminal result; check user list separately
-				# but still benefit from knowing the app name
-				pass
-			return app_name in self._disabled_app_names
+			app_name = self._current_app_name(obj)
+			if app_name and app_name != "nvda":
+				self._last_app_name = app_name
+			if app_name != self._prediction_app_name:
+				self._clear_prediction_state()
 		except Exception:
-			return False
+			pass
+		nextHandler()
 
 	def _load_ngrams(self):
 		"""Load n-gram data from learned file, falling back to bundled data."""
@@ -953,6 +1070,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		provides the first predictions, then n-gram fills remaining
 		slots with words the LSTM didn't already suggest.
 		"""
+		self._prediction_app_name = self._current_app_name()
 		# Get n-gram predictions (always available)
 		ngram_preds = self._model.predict(self._word_buffer, self._max_predictions)
 
@@ -986,6 +1104,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		Delegates to the model, which uses KN-smoothed probability
 		when smoothing is enabled, or frequency-based ranking otherwise.
 		"""
+		self._prediction_app_name = self._current_app_name()
 		return self._model.predict_partial(
 			partial,
 			self._word_buffer,
@@ -1019,25 +1138,46 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			parts.append(f"{i + 1}. {word}")
 		ui.message("Suggestions: " + ". ".join(parts) + ".")
 
-	def _learn_from_word(self, word):
-		"""Update n-gram counts with the new word."""
-		if not self._learning_enabled or not word:
+	def _schedule_partial_announcement(self):
+		"""Speak refined partial suggestions after a short typing pause."""
+		if not self._announce_partial:
 			return
+		suggestions = self._partial_predictions[:3]
+		if not suggestions or suggestions == self._last_announced_partials:
+			return
+		self._partial_announce_generation += 1
+		generation = self._partial_announce_generation
+		current_word = self._current_word
 
+		def announce():
+			if generation != self._partial_announce_generation:
+				return
+			if current_word != self._current_word or not self._can_predict():
+				return
+			current = self._partial_predictions[:3]
+			if not current or current == self._last_announced_partials:
+				return
+			self._last_announced_partials = list(current)
+			self._beep()
+			ui.message("Suggestions: " + ", ".join(current) + ".")
+
+		wx.CallLater(300, announce)
+
+	def _learn_from_word(self, word):
+		"""Record a completed word in context and, if enabled, learning.
+
+		Context must update even when learning is off; otherwise every
+		prediction keeps using stale context.
+		"""
+		if not word:
+			return
 		word = word.lower()
-
-		# Delegate to the model, which updates both raw counts and
-		# derived statistics (continuation counts, context types)
-		# incrementally.
-		self._model.learn(word, self._word_buffer)
-
-		# Add word to buffer (keep last 8)
+		if self._learning_enabled:
+			self._model.learn(word, self._word_buffer)
+			self._dirty = True
 		self._word_buffer.append(word)
 		if len(self._word_buffer) > 8:
 			self._word_buffer.pop(0)
-
-		# Mark as needing save
-		self._dirty = True
 
 	def _accept_prediction(self, index, is_partial=False):
 		"""Insert a predicted word into the current text field.
@@ -1055,11 +1195,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		NVDA modifier key time to release, since NVDA's own key handling
 		may not have completed the key-up by the time our script runs.
 		"""
+		if not self._can_predict():
+			return
+		if self._prediction_app_name and self._prediction_app_name != self._current_app_name():
+			self._clear_prediction_state()
+			return
 		predictions = self._partial_predictions if is_partial else self._predictions
 		if index < 0 or index >= len(predictions):
 			return
 
 		word = predictions[index]
+		if is_partial and not word.lower().startswith(self._current_word.lower()):
+			# Never slice a stale suggestion by the current word length.
+			self._partial_predictions = self._get_partial_predictions(self._current_word)
+			ui.message("Suggestions changed. Please choose again.")
+			return
 
 		# Capitalize "I" if it's a standalone word
 		if word == "i":
@@ -1093,10 +1243,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if need_leading_space and not is_partial:
 			chars_to_type = " " + chars_to_type
 
-		# Clear state immediately so duplicate accepts don't fire
-		self._current_word = ""
-		self._predictions = []
-		self._partial_predictions = []
+		# Record the full accepted word explicitly. Synthetic suffix
+		# characters must not be learned as if they were the whole word.
+		self._learn_from_word(word)
+		self._last_ending_char = None
+		self._clear_prediction_state()
 
 		# Defer typing until Control is physically released.
 		# The prediction gesture includes NVDA+Control, so Control is
@@ -1120,7 +1271,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					ui.message("Unable to insert prediction")
 					return
 
-			# Control is released — type the characters normally
+			# Suppress our own synthetic characters in typed-character
+			# tracking; the full word was already recorded above.
+			self._inserting_prediction = True
 			for char in chars_to_type:
 				if char.isupper():
 					keyboardHandler.KeyboardInputGesture.fromName(
@@ -1131,12 +1284,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			# Add a space after the word
 			keyboardHandler.KeyboardInputGesture.fromName("space").send()
 
-			# The space keystroke flows through event_typedCharacter, which
-			# learns the word and adds it to the buffer. Do NOT call
-			# _learn_from_word here — that would add the word twice and
-			# corrupt the context buffer (the bug where predictions after
-			# accepting a word only used that single word).
-			# Announce what was inserted
+			wx.CallLater(250, lambda: setattr(self, "_inserting_prediction", False))
 			ui.message(f"Inserted: {word}")
 
 		wx.CallLater(TYPE_DELAY_MS, _do_type)
@@ -1148,13 +1296,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_togglePrediction(self, gesture):
 		self._enabled = not self._enabled
+		config.conf[CONFIG_KEY]["enabled"] = self._enabled
 		if self._enabled:
 			ui.message("Word prediction on")
 		else:
 			ui.message("Word prediction off")
-			self._predictions = []
-			self._partial_predictions = []
-			self._current_word = ""
+			self._clear_prediction_state()
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+alt+l",
@@ -1172,15 +1319,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_onDemandPrediction(self, gesture):
 		"""Request predictions manually without waiting for space."""
-		if not self._enabled:
-			return
-
-		# Don't predict in terminal or user-excluded applications
-		if self._should_disable():
-			return
-
-		# Only predict when focused on an editable text field
-		if not self._is_edit_field():
+		if not self._can_predict():
 			return
 
 		# If we're in the middle of typing a word, get partial predictions
@@ -1208,6 +1347,72 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._announce_predictions()
 			else:
 				ui.message("No predictions available")
+
+	@scriptHandler.script(
+		description="Accept the first word prediction (assign a one-handed key in Input Gestures)",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_acceptFirstPrediction(self, gesture):
+		"""Accept the top suggestion without taking over Tab or Space.
+
+		No default gesture is assigned. A user who needs one-handed
+		acceptance can assign a key that is safe in their applications
+		through NVDA Input Gestures, instead of the add-on silently
+		stealing Tab navigation or Space typing.
+		"""
+		if self._partial_predictions:
+			self._accept_prediction(0, is_partial=True)
+		elif self._predictions:
+			self._accept_prediction(0)
+
+	@scriptHandler.script(
+		description="Add the current application to Word Predictor allowed applications",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_addCurrentAppToAllowed(self, gesture):
+		app_name = self._current_app_name()
+		if not app_name or app_name == "nvda":
+			ui.message("No application to add")
+			return
+		allowed = set(self._allowed_app_names)
+		allowed.add(app_name)
+		config.conf[CONFIG_KEY]["allowedApps"] = ", ".join(sorted(allowed))
+		self._refresh_settings()
+		ui.message(f"Added {app_name} to Word Predictor allowed applications")
+
+	@scriptHandler.script(
+		description="Add the current application to Word Predictor excluded applications",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_addCurrentAppToExcluded(self, gesture):
+		app_name = self._current_app_name()
+		if not app_name or app_name == "nvda":
+			ui.message("No application to add")
+			return
+		excluded = set(self._disabled_app_names)
+		excluded.add(app_name)
+		config.conf[CONFIG_KEY]["disabledApps"] = ", ".join(sorted(excluded))
+		self._refresh_settings()
+		ui.message(f"Added {app_name} to Word Predictor excluded applications")
+
+	@scriptHandler.script(
+		description="Report Word Predictor focus information for troubleshooting",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_reportFocusInformation(self, gesture):
+		obj = api.getFocusObject()
+		if not obj:
+			ui.message("Word Predictor: no focus object")
+			return
+		states = ", ".join(sorted(str(state).split(".")[-1].lower() for state in obj.states))
+		ui.message(
+			"Word Predictor focus: "
+			f"app {self._current_app_name(obj) or 'unknown'}, "
+			f"role {str(obj.role).split('.')[-1].lower()}, "
+			f"window class {getattr(obj, 'windowClassName', '') or 'unknown'}, "
+			f"states {states or 'none'}, "
+			f"prediction {'allowed' if self._can_predict(obj) else 'not allowed'}"
+		)
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+1",
@@ -1331,88 +1536,66 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def event_typedCharacter(self, obj, nextHandler, ch):
 		"""Track typed characters to build words and trigger predictions."""
-		# Always let the character through first
 		nextHandler()
-
-		if not self._enabled:
+		if self._inserting_prediction:
 			return
-
-		# Don't predict in terminal or user-excluded applications
-		if self._should_disable():
+		app_name = self._current_app_name(obj)
+		if app_name and app_name != "nvda":
+			self._last_app_name = app_name
+		if not self._can_predict(obj):
+			self._clear_prediction_state()
 			return
-
-		# Only predict when focused on an editable text field
-		if not self._is_edit_field():
-			return
+		self._prediction_app_name = app_name
 
 		if ch == "\x08":
-			# Backspace: remove last character from current word instead of
-			# treating it as punctuation that triggers a new prediction cycle
 			if self._current_word:
 				self._current_word = self._current_word[:-1]
+			if len(self._current_word) >= self.MIN_PARTIAL_LENGTH:
+				self._partial_predictions = self._get_partial_predictions(self._current_word)
+				self._schedule_partial_announcement()
+			else:
 				self._partial_predictions = []
-			# Don't trigger predictions on backspace
+				self._last_announced_partials = []
+				self._partial_announce_generation += 1
 			return
 
 		if ch.isalpha() or ch == "'":
-			# Building the current word (including apostrophes for contractions)
 			self._current_word += ch.lower()
-			self._chars_since_partial += 1
-
-			# Clear full predictions when starting to type a new word
 			if len(self._current_word) == 1:
 				self._predictions = []
-
-			# Check for partial-word predictions at intervals
-			if (
-				len(self._current_word) >= self.MIN_PARTIAL_LENGTH
-				and self._chars_since_partial >= self.PARTIAL_PREDICTION_INTERVAL
-			):
-				self._chars_since_partial = 0
-				self._partial_predictions = self._get_partial_predictions(
-					self._current_word,
-				)
-				# Don't auto-announce partials to avoid being too chatty
-				# User can press NVDA+Alt+O to hear them on demand
+			if len(self._current_word) >= self.MIN_PARTIAL_LENGTH:
+				# Refine on every character so the top suggestion always
+				# matches what has actually been typed.
+				self._partial_predictions = self._get_partial_predictions(self._current_word)
+				self._schedule_partial_announcement()
+			else:
+				self._partial_predictions = []
 
 		elif ch == " ":
-			# Space completes the current word
 			if self._current_word:
-				word = self._current_word.lower()
-				self._learn_from_word(word)
+				self._learn_from_word(self._current_word)
 				self._current_word = ""
 				self._partial_predictions = []
-				self._last_ending_char = None  # Space already provides separation
-
-				# Get predictions for the next word
+				self._last_announced_partials = []
+				self._last_ending_char = None
 				self._predictions = self._get_predictions()
-
 				if self._predictions and self._announce_automatic:
-					# Short beep to alert that predictions are available
 					self._beep()
-					# Announce predictions
 					self._announce_predictions()
 		else:
-			# Punctuation or other character ends the current word
 			if self._current_word:
-				word = self._current_word.lower()
-				self._learn_from_word(word)
+				self._learn_from_word(self._current_word)
 				self._current_word = ""
 				self._partial_predictions = []
-				self._last_ending_char = ch  # Remember for spacing/capitalization
-
-				# Trigger predictions after punctuation too
-				# (period, comma, etc. also end a word)
+				self._last_announced_partials = []
+				self._last_ending_char = ch
 				self._predictions = self._get_predictions()
-
 				if self._predictions and self._announce_automatic:
 					self._beep()
 					self._announce_predictions()
 			else:
 				self._predictions = []
 				self._partial_predictions = []
-				# Track punctuation even if no word was being typed
-				# (e.g., user typed ". " then more punctuation)
 				if ch in SENTENCE_ENDING_PUNCT or ch in CLAUSE_ENDING_PUNCT:
 					self._last_ending_char = ch
 

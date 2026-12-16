@@ -15,18 +15,19 @@ This add-on solves those problems by working inside NVDA itself. No external TTS
 ## Features
 
 - **Proactive prediction:** After you complete a word (press space or punctuation), NVDA announces up to 5 predicted next words.
-- **Partial-word prediction:** Type part of a word and press NVDA+Alt+O to get suggestions that complete what you're typing.
-- **Audible alert:** A short beep plays before predictions are announced (configurable).
-- **Keyboard selection:** Press 1-5 to accept a prediction. The word is typed automatically.
+- **Partial-word prediction:** Suggestions refine on every character as you type. Press NVDA+Alt+O to hear them on demand, or turn on automatic partial-word announcements in Settings.
+- **Speech with or without a beep:** The beep and spoken predictions are separate settings, so predictions can be spoken without a beep.
+- **Keyboard selection:** Press NVDA+Control+1 through NVDA+Control+0 to accept a prediction. The word is typed automatically.
+- **One-handed acceptance option:** “Accept the first word prediction” has no default key. Assign a key that is safe in your applications through NVDA Input Gestures. WordPredictor does not take over Tab or Space, because Tab must still move out of edit boxes and Space must still type a space.
 - **Learns from your writing:** The n-gram model updates in real time as you type, learning your vocabulary and word patterns.
 - **Persistent learning:** Learned data saves to your NVDA user config and accumulates across restarts.
 - **Pre-trained:** Ships with n-gram data trained on published writing and common English word pairs, including contractions.
 - **Toggle on/off:** Press NVDA+Alt+P to toggle prediction on or off.
 - **Settings panel:** Configure predictions count, beep, and learning from NVDA's Settings dialog.
 - **Remappable keys:** All shortcuts appear under "Word Predictor" in NVDA's Input Gestures dialog.
-- **Works everywhere:** As a global plugin, prediction works in any application where you type text.
+- **Works in editable fields:** As a global plugin, prediction works in editable text fields, including some document, combobox, Electron, WebView, and contenteditable editors that expose an editable state. It does not predict in read-only or password fields.
 - **Terminal-aware:** Automatically disables prediction in terminal applications (Windows Terminal, PowerShell, CMD, WSL, PuTTY, and 25+ others). Can be turned off in settings.
-- **Custom app exclusion:** Add your own apps where you don't want predictions (MUD clients, code editors, chat apps with slash commands, etc.) in Settings > Word Predictor. One app name per line.
+- **Application lists:** Work in all applications except an excluded list, or only in an allowed list. Enter names separated by commas; `winword`, `winword.exe`, and a full path all work. Settings buttons and unassigned Input Gestures commands can add the current or last used application without guessing its internal name. For a browser, allowing or excluding the browser covers every site in that browser.
 - **Punctuation-aware insertion:** When you accept a prediction after a period, question mark, or exclamation point, it automatically inserts a leading space and capitalizes the first letter. After a comma, semicolon, or colon, it inserts a leading space without capitalization.
 
 ## Key Bindings
@@ -37,6 +38,9 @@ This add-on solves those problems by working inside NVDA itself. No external TTS
 | NVDA+Alt+P | Toggle word prediction on/off |
 | NVDA+Alt+O | Request predictions on demand (partial or full) |
 | NVDA+Alt+L | Save learning to disk manually |
+| Unassigned | Accept the first word prediction; assign a one-handed key in Input Gestures |
+| Unassigned | Add the current application to the allowed or excluded list |
+| Unassigned | Report Word Predictor focus information for troubleshooting |
 
 All key bindings can be remapped in NVDA's Input Gestures dialog under the "Word Predictor" category.
 
@@ -49,10 +53,10 @@ All key bindings can be remapped in NVDA's Input Gestures dialog under the "Word
 ## Usage
 
 1. Start typing in any text field.
-2. When you press space after a word, you'll hear a short beep followed by up to 5 predictions.
+2. When you press space after a word, you will hear up to 5 predictions, with a beep first only if that setting is on.
 3. Press NVDA+Control+1 to accept the first prediction, NVDA+Control+2 for the second, etc.
 4. The predicted word is typed automatically with a trailing space.
-5. For partial-word prediction, type part of a word and press NVDA+Alt+O.
+5. For partial-word prediction, type part of a word and press NVDA+Alt+O, or enable automatic partial-word announcements so suggestions refine aloud as you type.
 6. Press NVDA+Alt+P to toggle prediction on or off.
 7. Configure settings in NVDA Menu > Settings > Word Predictor.
 

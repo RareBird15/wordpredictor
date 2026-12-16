@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.7.2
+
+- Fixed application exclusion so entries such as `winword.exe`, `outlook.exe`, and full executable paths match NVDA app names such as `winword` and `outlook`.
+- Added an allowed-applications mode alongside the excluded-applications list, plus commands and settings buttons to add the current or last used application without guessing its internal name.
+- Clarified that the beep and spoken predictions are separate settings, making speech without a beep obvious.
+- Partial-word suggestions now refine on every character and after Backspace. An optional setting speaks the top suggestions after a short typing pause when they change.
+- Added an unassigned “Accept the first word prediction” command for one-handed use. Assign a safe key in NVDA Input Gestures; WordPredictor does not take over Tab or Space.
+- Broadened editable-field detection for document, combobox, text-frame, Electron, WebView, and contenteditable editors, including modern Notepad documents that omit the editable state, while excluding read-only fields, password fields, and browse mode. Added an assignable focus-information command for troubleshooting apps where prediction does not start.
+- Fixed accepted partial words being learned as only their typed suffix, stale suggestions being accepted after more typing, and context not updating when learning was off.
+
 ## v1.7.1
 
 - Added a setting to silence automatic predictions while keeping on-demand predictions (NVDA+Alt+O) and the numbered acceptance keys working. Useful for users who find constant beeping and speech distracting and only want predictions when they ask for them.
