@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.8.1
+
+- Typing punctuation immediately after accepting a prediction now removes the inserted trailing space, so the punctuation sits directly after the word.
+- Fixed personal learning persistence: personal words now save immediately to a small separate file instead of only inside the large learned n-gram file at exit.
+- Shortened Input Gestures names for prediction acceptance and dismissal.
+- Automatic partial-word announcements now number each suggestion, matching next-word predictions.
+- Pitch-shifted prediction speech now goes through NVDA speech.speech.speak so Speech History can record it.
+
 ## v1.8.0
 
 - Personal learning now keeps separate personal-word counts with a ranking boost, preserves capitalization such as WordPredictor, saves periodically, and includes an assignable personal-learning summary command.
