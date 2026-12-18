@@ -44,7 +44,7 @@ def install_nvda_stubs():
 	gui.settingsDialogs = settings_dialogs
 
 	script_handler = cast(Any, types.ModuleType("scriptHandler"))
-	script_handler.script = lambda **kwargs: (lambda func: func)
+	script_handler.script = lambda **kwargs: lambda func: func
 
 	tones = cast(Any, types.ModuleType("tones"))
 	tones.beep = lambda *args: None

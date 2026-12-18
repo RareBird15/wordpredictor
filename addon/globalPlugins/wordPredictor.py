@@ -28,6 +28,7 @@ import math
 import os
 import threading
 import time
+from typing import ClassVar
 
 import api
 import config
@@ -1424,14 +1425,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			ui.message(text)
 
-	_MAIN_GESTURES = {
+	_MAIN_GESTURES: ClassVar[dict] = {
 		"kb:NVDA+alt+p": "togglePrediction",
 		"kb:NVDA+alt+l": "saveLearning",
 		"kb:NVDA+alt+o": "onDemandPrediction",
 		**{f"kb:NVDA+control+{d}": f"acceptPrediction{d}" for d in "123456789"},
 		"kb:NVDA+control+0": "acceptPrediction10",
 	}
-	_TRANSIENT_GESTURES = {
+	_TRANSIENT_GESTURES: ClassVar[dict] = {
 		"kb:tab": "tabAcceptPartialPrediction",
 		"kb:escape": "escapeDismissPredictions",
 		**{f"kb:{d}": f"numberKey{d}" for d in "1234567890"},
@@ -1470,6 +1471,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._bind_transient_gestures()
 			try:
 				import wx
+
 				wx.CallLater(int(timeout * 1000) + 50, self._expire_number_selection)
 			except Exception:
 				pass
