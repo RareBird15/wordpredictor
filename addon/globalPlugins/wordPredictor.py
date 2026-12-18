@@ -796,7 +796,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		# a different prediction pitch.
 		self.concisePartialCheckbox = wx.CheckBox(
 			self,
-			label="Speak automatic partial suggestions without the word Suggestions first",
+			label="Speak predictions without the words Suggestions or Predictions first",
 		)
 		self.concisePartialCheckbox.SetValue(
 			self._to_bool(
@@ -813,7 +813,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		# never used for acceptance.
 		self.tabAcceptCheckbox = wx.CheckBox(
 			self,
-			label="Tab accepts the first partial-word prediction (Escape dismisses predictions)",
+			label="Tab accepts the first prediction, partial or whole word (Escape dismisses predictions)",
 		)
 		self.tabAcceptCheckbox.SetValue(
 			self._to_bool(
@@ -1416,14 +1416,33 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		the speech sequence cannot be spoken.
 		"""
 		offset = getattr(self, "_prediction_pitch_offset", 0)
-		if not offset:
-			ui.message(text)
-			return
+		# NEXT priority jumps ahead of queued typing echo without
+		# interrupting the character currently speaking. Normal
+		# priority left predictions waiting behind echo on some
+		# synthesizers, so they arrived after the user typed past them.
+		try:
+			priority = speech.priorities.Spri.NEXT
+		except Exception:
+			priority = None
 		try:
 			speak = getattr(getattr(speech, "speech", speech), "speak", speech.speak)
-			speak([PitchCommand(offset=offset), text, PitchCommand()])
+			sequence = [PitchCommand(offset=offset), text, PitchCommand()] if offset else [text]
+			if priority is None:
+				speak(sequence)
+			else:
+				speak(sequence, priority=priority)
 		except Exception:
 			ui.message(text)
+
+	def _format_predictions(self, words, prefix):
+		"""Format predictions; a single prediction needs no number."""
+		if len(words) == 1:
+			message = words[0] + "."
+		else:
+			message = ". ".join(f"{i + 1}. {w}" for i, w in enumerate(words)) + "."
+		if not getattr(self, "_concise_partial_announcements", False):
+			message = prefix + message
+		return message
 
 	_MAIN_GESTURES: ClassVar[dict] = {
 		"kb:NVDA+alt+p": "togglePrediction",
@@ -1475,7 +1494,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				wx.CallLater(int(timeout * 1000) + 50, self._expire_number_selection)
 			except Exception:
 				pass
-		elif getattr(self, "_tab_accepts_partial", False) and is_partial:
+		elif getattr(self, "_tab_accepts_partial", False):
 			self._bind_transient_gestures()
 
 	def _expire_number_selection(self):
@@ -1511,11 +1530,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not self._enabled or not self._predictions:
 			return
 
-		# Format: "Predictions: 1. word. 2. word. 3. word."
-		parts = []
-		for i, word in enumerate(self._predictions):
-			parts.append(f"{i + 1}. {word}")
-		self._speak_prediction_message("Predictions: " + ". ".join(parts) + ".")
+		self._speak_prediction_message(self._format_predictions(self._predictions, "Predictions: "))
 		self._arm_number_selection(is_partial=False)
 
 	def _announce_partial_predictions(self):
@@ -1523,11 +1538,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not self._enabled or not self._partial_predictions:
 			return
 
-		# Format: "Suggestions: 1. word. 2. word."
-		parts = []
-		for i, word in enumerate(self._partial_predictions):
-			parts.append(f"{i + 1}. {word}")
-		self._speak_prediction_message("Suggestions: " + ". ".join(parts) + ".")
+		self._speak_prediction_message(
+			self._format_predictions(self._partial_predictions, "Suggestions: "),
+		)
 		self._arm_number_selection(is_partial=True)
 
 	def _schedule_partial_announcement(self):
@@ -1551,9 +1564,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 			self._last_announced_partials = list(current)
 			self._beep()
-			message = ". ".join(f"{i + 1}. {word}" for i, word in enumerate(current)) + "."
-			if not getattr(self, "_concise_partial_announcements", False):
-				message = "Suggestions: " + message
+			message = self._format_predictions(current, "Suggestions: ")
 			self._speak_prediction_message(message)
 			self._arm_number_selection(is_partial=True)
 
@@ -1632,6 +1643,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if capitalize and word:
 			word = word[0].upper() + word[1:]
 
+		# All-caps typed prefix means an acronym: NV + nvda -> NVDA.
+		if is_partial and len(self._current_word) >= 2 and self._current_word.isupper():
+			word = word.upper()
 		# For partial predictions, only type the remaining characters
 		if is_partial and self._current_word:
 			chars_to_type = word[len(self._current_word) :]
@@ -1794,6 +1808,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_tabAcceptPartialPrediction(self, gesture):
 		if self._tab_should_accept_partial():
 			self._accept_prediction(0, is_partial=True)
+		elif (
+			getattr(self, "_tab_accepts_partial", False)
+			and self._enabled
+			and getattr(self, "_predictions", [])
+			and not getattr(self, "_current_word", "")
+			and self._can_predict()
+		):
+			self._accept_prediction(0, is_partial=False)
 		else:
 			gesture.send()
 

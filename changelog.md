@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.8.3
+
+- Concise announcements now cover whole-word predictions, dropping "Predictions" as well as "Suggestions".
+- Tab can accept the first whole-word prediction, not only partial-word suggestions.
+- Fixed all-caps acronyms: typing NV and accepting nvda gives NVDA, not NVda.
+- A single prediction is spoken without a number in front of it.
+- Predictions are spoken at next speech priority, jumping ahead of queued typing echo instead of waiting behind it.
+
 ## v1.8.2
 
 - Fixed plain number-key, Tab, and Escape prediction acceptance breaking NVDA browse-mode navigation, including heading navigation by number. Those keys are now captured only while predictions are active and are released when the acceptance window ends.
