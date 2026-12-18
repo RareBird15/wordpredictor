@@ -32,7 +32,9 @@ import time
 import api
 import config
 import globalPluginHandler
+import globalVars
 import gui
+import keyboardHandler
 import gui.settingsDialogs
 import scriptHandler
 import speech
@@ -501,6 +503,31 @@ class KneserNeyModel:
 		scored.sort(key=lambda x: x[1], reverse=True)
 
 		return [self._display_form(word) for word, _ in scored[:max_predictions]]
+
+	def personal_dict(self):
+		return {
+			word: {"count": count, "forms": self._personal_forms.get(word, {})}
+			for word, count in self._personal_counts.items()
+		}
+
+	def load_personal(self, personal_words):
+		if not isinstance(personal_words, dict):
+			return
+		for word, data in personal_words.items():
+			if not isinstance(word, str) or not isinstance(data, dict):
+				continue
+			try:
+				count = int(data.get("count", 0))
+			except (TypeError, ValueError):
+				count = 0
+			if count > 0:
+				self._personal_counts[word.lower()] = max(self._personal_counts.get(word.lower(), 0), count)
+			forms = data.get("forms", {})
+			if isinstance(forms, dict):
+				existing = self._personal_forms.setdefault(word.lower(), {})
+				for form, form_count in forms.items():
+					if isinstance(form, str) and isinstance(form_count, int):
+						existing[form] = max(existing.get(form, 0), form_count)
 
 	def to_dict(self):
 		"""Serialize raw counts for persistence.
@@ -971,7 +998,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	@property
 	def _learned_data_file(self):
 		"""Path to the learned n-gram data in NVDA's user config."""
-		return os.path.join(config.getUserConfigPath(), "wordPredictor_learned.json")
+		return os.path.join(globalVars.appArgs.configPath, "wordPredictor_learned.json")
+
+	@property
+	def _personal_data_file(self):
+		return os.path.join(globalVars.appArgs.configPath, "wordPredictor_personal.json")
 
 	# Minimum characters before partial-word prediction kicks in
 	MIN_PARTIAL_LENGTH = 2
@@ -995,6 +1026,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._number_selection_until = 0.0
 		self._number_selection_is_partial = False
 		self._inserting_prediction = False
+		self._prediction_space_pending = False
 		self._refresh_settings()
 		self._lstm_predictor = None
 		if _ONNX_AVAILABLE:
@@ -1240,6 +1272,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if app_name and app_name != "nvda":
 				self._last_app_name = app_name
 			if app_name != self._prediction_app_name:
+				self._prediction_space_pending = False
 				self._clear_prediction_state()
 		except Exception:
 			pass
@@ -1258,6 +1291,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					data.get("trigrams", {}),
 					data.get("personalWords", {}),
 				)
+				self._load_personal_learning()
 				return
 		except Exception:
 			pass
@@ -1272,6 +1306,29 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			)
 		except Exception:
 			self._model.load({}, {})
+		self._load_personal_learning()
+
+	def _load_personal_learning(self):
+		try:
+			if os.path.exists(self._personal_data_file):
+				with open(self._personal_data_file, "r", encoding="utf-8") as f:
+					self._model.load_personal(json.load(f))
+		except Exception:
+			pass
+
+	def _save_personal_learning(self):
+		"""Save small personal file immediately and atomically."""
+		try:
+			path = self._personal_data_file
+			temp_path = path + ".tmp"
+			with open(temp_path, "w", encoding="utf-8") as f:
+				json.dump(self._model.personal_dict(), f)
+			os.replace(temp_path, path)
+			self._personal_save_error = ""
+			return True
+		except Exception as exc:
+			self._personal_save_error = f"{type(exc).__name__}: {exc}"
+			return False
 
 	def _save_ngrams(self):
 		"""Save n-gram data to the learned file in NVDA's user config."""
@@ -1362,7 +1419,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			ui.message(text)
 			return
 		try:
-			speech.speak([PitchCommand(offset=offset), text, PitchCommand()])
+			speak = getattr(getattr(speech, "speech", speech), "speak", speech.speak)
+			speak([PitchCommand(offset=offset), text, PitchCommand()])
 		except Exception:
 			ui.message(text)
 
@@ -1444,7 +1502,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 			self._last_announced_partials = list(current)
 			self._beep()
-			message = ", ".join(current) + "."
+			message = ". ".join(f"{i + 1}. {word}" for i, word in enumerate(current)) + "."
 			if not getattr(self, "_concise_partial_announcements", False):
 				message = "Suggestions: " + message
 			self._speak_prediction_message(message)
@@ -1465,6 +1523,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if self._learning_enabled:
 			self._model.learn(word, self._word_buffer, form=form)
 			self._dirty = True
+			self._save_personal_learning()
 			self._maybe_save_learning()
 		self._word_buffer.append(word)
 		if len(self._word_buffer) > 8:
@@ -1572,8 +1631,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					).send()
 				else:
 					keyboardHandler.KeyboardInputGesture.fromName(char).send()
-			# Add a space after the word
+			# Add a space after the word. If the next typed character
+			# is punctuation, that space is removed again.
 			keyboardHandler.KeyboardInputGesture.fromName("space").send()
+			self._prediction_space_pending = True
 
 			wx.CallLater(250, lambda: setattr(self, "_inserting_prediction", False))
 			ui.message(f"Inserted: {word}")
@@ -1600,6 +1661,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		category=SCRIPT_CATEGORY,
 	)
 	def script_saveLearning(self, gesture):
+		self._save_personal_learning()
 		self._save_ngrams()
 		ui.message("Word prediction learning saved")
 
@@ -1640,7 +1702,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				ui.message("No predictions available")
 
 	@scriptHandler.script(
-		description="Accept the first word prediction (assign a one-handed key in Input Gestures)",
+		description="Accept the first prediction",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptFirstPrediction(self, gesture):
@@ -1678,7 +1740,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:tab",
-		description="Accept first partial-word prediction if Tab acceptance is enabled; otherwise Tab normally",
+		description="Accept the first partial-word prediction with Tab",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_tabAcceptPartialPrediction(self, gesture):
@@ -1689,7 +1751,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:escape",
-		description="Dismiss Word Predictor predictions if Tab or number-key acceptance is enabled; otherwise Escape normally",
+		description="Dismiss predictions with Escape",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_escapeDismissPredictions(self, gesture):
@@ -1711,7 +1773,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:1",
-		description="Accept announced prediction 1 if number-key acceptance is armed; otherwise type 1",
+		description="Accept announced prediction 1",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey1(self, gesture):
@@ -1719,7 +1781,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:2",
-		description="Accept announced prediction 2 if number-key acceptance is armed; otherwise type 2",
+		description="Accept announced prediction 2",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey2(self, gesture):
@@ -1727,7 +1789,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:3",
-		description="Accept announced prediction 3 if number-key acceptance is armed; otherwise type 3",
+		description="Accept announced prediction 3",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey3(self, gesture):
@@ -1735,7 +1797,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:4",
-		description="Accept announced prediction 4 if number-key acceptance is armed; otherwise type 4",
+		description="Accept announced prediction 4",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey4(self, gesture):
@@ -1743,7 +1805,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:5",
-		description="Accept announced prediction 5 if number-key acceptance is armed; otherwise type 5",
+		description="Accept announced prediction 5",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey5(self, gesture):
@@ -1751,7 +1813,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:6",
-		description="Accept announced prediction 6 if number-key acceptance is armed; otherwise type 6",
+		description="Accept announced prediction 6",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey6(self, gesture):
@@ -1759,7 +1821,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:7",
-		description="Accept announced prediction 7 if number-key acceptance is armed; otherwise type 7",
+		description="Accept announced prediction 7",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey7(self, gesture):
@@ -1767,7 +1829,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:8",
-		description="Accept announced prediction 8 if number-key acceptance is armed; otherwise type 8",
+		description="Accept announced prediction 8",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey8(self, gesture):
@@ -1775,7 +1837,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:9",
-		description="Accept announced prediction 9 if number-key acceptance is armed; otherwise type 9",
+		description="Accept announced prediction 9",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey9(self, gesture):
@@ -1783,7 +1845,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:0",
-		description="Accept announced prediction 0 if number-key acceptance is armed; otherwise type 0",
+		description="Accept announced prediction 0",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_numberKey0(self, gesture):
@@ -1844,15 +1906,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_reportPersonalLearning(self, gesture):
 		count, top = self._model.personal_word_summary()
+		error = getattr(self, "_personal_save_error", "")
+		suffix = f" Save error: {error}" if error else ""
 		if not count:
-			ui.message("Word Predictor personal learning: no personal words learned yet")
+			ui.message("Word Predictor personal learning: no personal words learned yet." + suffix)
 			return
 		top_text = ", ".join(f"{word} {word_count}" for word, word_count in top)
-		ui.message(f"Word Predictor personal learning: {count} personal words. Top: {top_text}")
+		ui.message(f"Word Predictor personal learning: {count} personal words. Top: {top_text}.{suffix}")
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+1",
-		description="Accept word prediction 1",
+		description="Accept prediction 1",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction1(self, gesture):
@@ -1864,7 +1928,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+2",
-		description="Accept word prediction 2",
+		description="Accept prediction 2",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction2(self, gesture):
@@ -1876,7 +1940,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+3",
-		description="Accept word prediction 3",
+		description="Accept prediction 3",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction3(self, gesture):
@@ -1888,7 +1952,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+4",
-		description="Accept word prediction 4",
+		description="Accept prediction 4",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction4(self, gesture):
@@ -1900,7 +1964,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+5",
-		description="Accept word prediction 5",
+		description="Accept prediction 5",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction5(self, gesture):
@@ -1912,7 +1976,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+6",
-		description="Accept word prediction 6",
+		description="Accept prediction 6",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction6(self, gesture):
@@ -1924,7 +1988,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+7",
-		description="Accept word prediction 7",
+		description="Accept prediction 7",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction7(self, gesture):
@@ -1936,7 +2000,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+8",
-		description="Accept word prediction 8",
+		description="Accept prediction 8",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction8(self, gesture):
@@ -1948,7 +2012,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+9",
-		description="Accept word prediction 9",
+		description="Accept prediction 9",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction9(self, gesture):
@@ -1960,7 +2024,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+0",
-		description="Accept word prediction 10",
+		description="Accept prediction 10",
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptPrediction10(self, gesture):
@@ -1970,11 +2034,33 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			else:
 				self._accept_prediction(9)
 
+	@staticmethod
+	def _punctuation_gesture_name(ch):
+		return {
+			"!": "shift+1",
+			"%": "shift+5",
+			")": "shift+0",
+			":": "shift+;",
+			"?": "shift+/",
+			"}": "shift+]",
+		}.get(ch, ch)
+
 	def event_typedCharacter(self, obj, nextHandler, ch):
 		"""Track typed characters to build words and trigger predictions."""
 		nextHandler()
 		if self._inserting_prediction:
 			return
+		if getattr(self, "_prediction_space_pending", False):
+			self._prediction_space_pending = False
+			if ch in {".", ",", "!", "?", ";", ":", "%", ")", "]", "}"}:
+				# Text is now word + space + punctuation. Remove the
+				# punctuation and space, then retype punctuation so it
+				# sits directly after the word.
+				self._inserting_prediction = True
+				keyboardHandler.KeyboardInputGesture.fromName("backspace").send()
+				keyboardHandler.KeyboardInputGesture.fromName("backspace").send()
+				keyboardHandler.KeyboardInputGesture.fromName(self._punctuation_gesture_name(ch)).send()
+				wx.CallLater(250, lambda: setattr(self, "_inserting_prediction", False))
 		if not ch.isdigit():
 			self._disarm_number_selection()
 		app_name = self._current_app_name(obj)
@@ -2039,6 +2125,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def terminate(self):
 		"""Save learning and unregister settings panel when NVDA exits."""
+		self._save_personal_learning()
 		self._save_ngrams()
 		gui.settingsDialogs.NVDASettingsDialog.categoryClasses.remove(SettingsPanel)
 		super().terminate()
