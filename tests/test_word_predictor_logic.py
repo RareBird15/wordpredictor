@@ -288,7 +288,8 @@ class PersonalLearningTests(unittest.TestCase):
 		data = model.to_dict()
 		self.assertEqual(data["personalWords"]["wordpredictor"]["count"], 5)
 		self.assertEqual(
-			data["personalWords"]["wordpredictor"]["forms"]["WordPredictor"], 5
+			data["personalWords"]["wordpredictor"]["forms"]["WordPredictor"],
+			5,
 		)
 
 

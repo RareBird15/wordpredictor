@@ -1663,7 +1663,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			and self._enabled
 			and len(getattr(self, "_current_word", "")) >= self.MIN_PARTIAL_LENGTH
 			and getattr(self, "_partial_predictions", [])
-			and self._can_predict()
+			and self._can_predict(),
 		)
 
 	def _dismiss_predictions(self):
