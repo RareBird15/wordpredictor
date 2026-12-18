@@ -21,9 +21,9 @@ This add-on solves those problems by working inside NVDA itself. No external TTS
 - **Concise partial announcements:** Automatic partial suggestions can omit the word “Suggestions” so the first useful word is spoken before typing echo interrupts it. Labeled announcements remain the default.
 - **Optional Tab acceptance:** Tab can accept the first partial-word prediction, Lightkey-style, only if enabled in Settings. It is off by default because Tab normally moves out of edit boxes. Escape dismisses predictions so the next Tab moves focus normally. Space is never used for acceptance.
 - **Partial announcement delay:** Spoken partial-word suggestions wait 150 milliseconds by default after typing. The delay can be set from 0 to 1000 milliseconds in Settings; shorter feels faster, longer reduces chatter.
-- **Keyboard selection:** Press NVDA+Control+1 through NVDA+Control+0 to accept a prediction. The word is typed automatically.
+- **Keyboard selection:** Press NVDA+Control+1 through NVDA+Control+0 to accept a prediction. The word is typed automatically, followed by a space. If you then type punctuation, that space is removed so the punctuation sits directly after the word.
 - **Optional number-key selection:** After predictions are announced, plain number keys 1 through 0 can accept them for a few seconds. This is off by default because it can capture a digit you meant to type; Escape cancels, typing letters cancels, and numbers type normally after the window ends.
-- **One-handed acceptance option:** “Accept the first word prediction” has no default key. Assign a key that is safe in your applications through NVDA Input Gestures. WordPredictor does not take over Space, because Space must still type a space. Tab acceptance is available only as an opt-in setting for partial-word predictions; Escape dismisses predictions so the next Tab moves focus normally.
+- **One-handed acceptance option:** “Accept the first prediction” has no default key. Assign a key that is safe in your applications through NVDA Input Gestures. WordPredictor does not take over Space, because Space must still type a space. Tab acceptance is available only as an opt-in setting for partial-word predictions; Escape dismisses predictions so the next Tab moves focus normally.
 - **Learns from your writing:** The n-gram model updates in real time as you type, learning your vocabulary and word patterns. Personal words get a ranking boost, capitalization such as WordPredictor is preserved, and learning saves periodically as well as on exit.
 - **Persistent learning:** Learned data saves to your NVDA user config and accumulates across restarts.
 - **Pre-trained:** Ships with n-gram data trained on published writing and common English word pairs, including contractions.
@@ -43,7 +43,7 @@ This add-on solves those problems by working inside NVDA itself. No external TTS
 | NVDA+Alt+P | Toggle word prediction on/off |
 | NVDA+Alt+O | Request predictions on demand (partial or full) |
 | NVDA+Alt+L | Save learning to disk manually |
-| Unassigned | Accept the first word prediction; assign a one-handed key in Input Gestures |
+| Unassigned | Accept the first prediction; assign a one-handed key in Input Gestures |
 | Unassigned | Add the current application to the allowed or excluded list |
 | Unassigned | Report Word Predictor focus information for troubleshooting |
 | Unassigned | Report Word Predictor personal learning summary |
