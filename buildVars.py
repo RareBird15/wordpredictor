@@ -27,14 +27,14 @@ addon_info = AddonInfo(
 	# Add-on description
 	# Translators: Long description to be shown for this add-on on add-on information from add-on store
 	addon_description=_(
-		"""Watches what you type and predicts the next word using n-gram analysis with Kneser-Ney smoothing. Predictions are announced through NVDA's speech engine and can be accepted with NVDA+Control+number keys (1 through 0). Learns from your writing over time. Includes partial-word prediction and terminal auto-detection and a custom app exclusion list and a settings panel."""
+		"""Watches what you type and predicts the next word using n-gram analysis with Kneser-Ney smoothing. Predictions are announced through NVDA's speech engine and can be accepted with NVDA+Control+number keys (1 through 0). Learns from your writing over time. Includes partial-word prediction and terminal auto-detection and a custom app exclusion list and a settings panel.""",
 	),
 	# version
 	addon_version="1.8.1",
 	# Brief changelog for this version
 	# Translators: what's new content for the add-on version to be shown in the add-on store
 	addon_changelog=_(
-		"""Fixed personal learning not saving across NVDA restarts. Typing punctuation after accepting a prediction removes the inserted space. Automatic partial suggestions are numbered, gesture names are shorter, and pitch-shifted predictions can appear in Speech History."""
+		"""Fixed personal learning not saving across NVDA restarts. Typing punctuation after accepting a prediction removes the inserted space. Automatic partial suggestions are numbered, gesture names are shorter, and pitch-shifted predictions can appear in Speech History.""",
 	),
 	# Author(s)
 	addon_author="Lanie Carmelo-Molinar <lanie@lanie.work>",
