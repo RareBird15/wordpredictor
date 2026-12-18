@@ -1424,18 +1424,65 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			ui.message(text)
 
+	_MAIN_GESTURES = {
+		"kb:NVDA+alt+p": "togglePrediction",
+		"kb:NVDA+alt+l": "saveLearning",
+		"kb:NVDA+alt+o": "onDemandPrediction",
+		**{f"kb:NVDA+control+{d}": f"acceptPrediction{d}" for d in "123456789"},
+		"kb:NVDA+control+0": "acceptPrediction10",
+	}
+	_TRANSIENT_GESTURES = {
+		"kb:tab": "tabAcceptPartialPrediction",
+		"kb:escape": "escapeDismissPredictions",
+		**{f"kb:{d}": f"numberKey{d}" for d in "1234567890"},
+	}
+
+	def _bind_transient_gestures(self):
+		"""Bind Tab/Escape/number keys only while predictions are active.
+
+		Static bindings shadow NVDA browse-mode keys (1-6 heading
+		navigation) because gesture.send() bypasses NVDA scripts.
+		"""
+		if getattr(self, "_transient_bound", False):
+			return
+		try:
+			self.bindGestures(self._TRANSIENT_GESTURES)
+			self._transient_bound = True
+		except Exception:
+			pass
+
+	def _unbind_transient_gestures(self):
+		if not getattr(self, "_transient_bound", False):
+			return
+		try:
+			self.clearGestureBindings()
+			self.bindGestures(self._MAIN_GESTURES)
+		except Exception:
+			pass
+		self._transient_bound = False
+
 	def _arm_number_selection(self, is_partial):
 		"""Briefly let plain number keys accept announced predictions."""
 		if getattr(self, "_number_keys_accept", False):
 			self._number_selection_is_partial = is_partial
-			self._number_selection_until = time.monotonic() + getattr(
-				self,
-				"_number_selection_timeout_seconds",
-				4,
-			)
+			timeout = getattr(self, "_number_selection_timeout_seconds", 4)
+			self._number_selection_until = time.monotonic() + timeout
+			self._bind_transient_gestures()
+			try:
+				import wx
+				wx.CallLater(int(timeout * 1000) + 50, self._expire_number_selection)
+			except Exception:
+				pass
+		elif getattr(self, "_tab_accepts_partial", False) and is_partial:
+			self._bind_transient_gestures()
+
+	def _expire_number_selection(self):
+		if time.monotonic() > getattr(self, "_number_selection_until", 0.0):
+			self._unbind_transient_gestures()
 
 	def _disarm_number_selection(self):
 		self._number_selection_until = 0.0
+		self._unbind_transient_gestures()
 
 	def _number_selection_index(self, digit, now=None):
 		"""Return prediction index for a digit, or None to type it."""
@@ -1739,7 +1786,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return had_predictions
 
 	@scriptHandler.script(
-		gesture="kb:tab",
 		description="Accept the first partial-word prediction with Tab",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1750,7 +1796,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			gesture.send()
 
 	@scriptHandler.script(
-		gesture="kb:escape",
 		description="Dismiss predictions with Escape",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1772,7 +1817,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._accept_prediction(index, is_partial=is_partial)
 
 	@scriptHandler.script(
-		gesture="kb:1",
 		description="Accept announced prediction 1",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1780,7 +1824,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("1", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:2",
 		description="Accept announced prediction 2",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1788,7 +1831,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("2", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:3",
 		description="Accept announced prediction 3",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1796,7 +1838,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("3", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:4",
 		description="Accept announced prediction 4",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1804,7 +1845,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("4", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:5",
 		description="Accept announced prediction 5",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1812,7 +1852,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("5", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:6",
 		description="Accept announced prediction 6",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1820,7 +1859,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("6", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:7",
 		description="Accept announced prediction 7",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1828,7 +1866,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("7", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:8",
 		description="Accept announced prediction 8",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1836,7 +1873,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("8", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:9",
 		description="Accept announced prediction 9",
 		category=SCRIPT_CATEGORY,
 	)
@@ -1844,7 +1880,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._handle_number_key("9", gesture)
 
 	@scriptHandler.script(
-		gesture="kb:0",
 		description="Accept announced prediction 0",
 		category=SCRIPT_CATEGORY,
 	)

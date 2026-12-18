@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.2
+
+- Fixed plain number-key, Tab, and Escape prediction acceptance breaking NVDA browse-mode navigation, including heading navigation by number. Those keys are now captured only while predictions are active and are released when the acceptance window ends.
+
 ## v1.8.1
 
 - Typing punctuation immediately after accepting a prediction now removes the inserted trailing space, so the punctuation sits directly after the word.
