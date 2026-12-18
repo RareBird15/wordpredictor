@@ -64,6 +64,12 @@ def install_nvda_stubs():
 	ui = cast(Any, types.ModuleType("ui"))
 	ui.message = lambda message: None
 
+	keyboard_handler = cast(Any, types.ModuleType("keyboardHandler"))
+	keyboard_handler.KeyboardInputGesture = object
+
+	global_vars = cast(Any, types.ModuleType("globalVars"))
+	global_vars.appArgs = types.SimpleNamespace(configPath="/tmp")
+
 	wx = cast(Any, types.ModuleType("wx"))
 	wx.CallLater = lambda delay, func: func()
 
@@ -82,6 +88,8 @@ def install_nvda_stubs():
 			"api": api,
 			"config": config,
 			"globalPluginHandler": global_plugin_handler,
+			"globalVars": global_vars,
+			"keyboardHandler": keyboard_handler,
 			"gui": gui,
 			"gui.settingsDialogs": settings_dialogs,
 			"scriptHandler": script_handler,
