@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.8.0
+
+- Personal learning now keeps separate personal-word counts with a ranking boost, preserves capitalization such as WordPredictor, saves periodically, and includes an assignable personal-learning summary command.
+- Automatic partial-word announcements now use the configured number of predictions instead of always speaking three.
+- Added optional plain number-key acceptance for a few seconds after predictions are announced, off by default, with a configurable 1-10 second window. Escape or typing letters cancels; NVDA+Control+number remains available.
+- Added opt-in Tab acceptance for the first partial-word prediction, off by default, with Escape to dismiss predictions so the next Tab moves focus normally. Space is never used for acceptance.
+- Added a prediction pitch setting (-50 to 100, 0 is normal pitch) so predictions can be spoken higher or lower than normal NVDA speech when the synthesizer supports pitch commands.
+- Added an optional concise style for automatic partial suggestions that omits the “Suggestions:” prefix; labeled announcements remain the default and on-demand predictions stay labeled.
+- Reduced the default spoken partial-suggestion delay from 300 milliseconds to 150 milliseconds and made it configurable from 0 to 1000 milliseconds.
+
 ## v1.7.2
 
 - Fixed application exclusion so entries such as `winword.exe`, `outlook.exe`, and full executable paths match NVDA app names such as `winword` and `outlook`.

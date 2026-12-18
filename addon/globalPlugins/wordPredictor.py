@@ -24,8 +24,10 @@
 # replacing it, and fixed a padding bug.
 
 import json
+import math
 import os
 import threading
+import time
 
 import api
 import config
@@ -33,7 +35,9 @@ import globalPluginHandler
 import gui
 import gui.settingsDialogs
 import scriptHandler
+import speech
 import tones
+from speech.commands import PitchCommand
 import ui
 import wx
 
@@ -97,15 +101,36 @@ class KneserNeyModel:
 		self._total_bigram_types = 0
 		self._unigram_candidates = []  # sorted [(word, count)]
 		self._unigram_dirty = False
+		self._personal_counts = {}
+		self._personal_forms = {}
 
 	def set_smoothing(self, enabled):
 		"""Toggle Kneser-Ney smoothing on or off."""
 		self._use_smoothing = enabled
 
-	def load(self, bigrams, trigrams):
+	def load(self, bigrams, trigrams, personal_words=None):
 		"""Load raw n-gram counts and compute derived statistics."""
 		self._bigrams = bigrams if bigrams else {}
 		self._trigrams = trigrams if trigrams else {}
+		self._personal_counts = {}
+		self._personal_forms = {}
+		if isinstance(personal_words, dict):
+			for word, data in personal_words.items():
+				if not isinstance(word, str) or not isinstance(data, dict):
+					continue
+				try:
+					count = int(data.get("count", 0))
+				except (TypeError, ValueError):
+					count = 0
+				if count > 0:
+					self._personal_counts[word.lower()] = count
+				forms = data.get("forms", {})
+				if isinstance(forms, dict):
+					self._personal_forms[word.lower()] = {
+						str(form): int(form_count)
+						for form, form_count in forms.items()
+						if isinstance(form, str) and isinstance(form_count, int) and form_count > 0
+					}
 		self._compute_statistics()
 
 	def _compute_statistics(self):
@@ -143,17 +168,15 @@ class KneserNeyModel:
 		)
 		self._unigram_dirty = False
 
-	def learn(self, word, word_buffer):
-		"""Update n-gram counts with a new word.
-
-		Args:
-			word: The word that was just completed (lowercase).
-			word_buffer: List of last 2+ completed words (before this one).
-			             The caller manages the buffer; this method does
-			             NOT append to it.
-		"""
+	def learn(self, word, word_buffer, form=None):
+		"""Update n-gram and personal-vocabulary counts with a new word."""
 		if not word:
 			return
+		word = word.lower()
+		self._personal_counts[word] = self._personal_counts.get(word, 0) + 1
+		if form:
+			forms = self._personal_forms.setdefault(word, {})
+			forms[form] = forms.get(form, 0) + 1
 
 		# Update bigram: prev -> word
 		if word_buffer:
@@ -183,6 +206,20 @@ class KneserNeyModel:
 				self._trigram_context_types[key] = self._trigram_context_types.get(key, 0) + 1
 			self._trigrams[key][word] += 1
 			self._trigram_context_counts[key] = self._trigram_context_counts.get(key, 0) + 1
+
+	def _display_form(self, word):
+		forms = self._personal_forms.get(word.lower(), {})
+		if not forms:
+			return word
+		return max(forms.items(), key=lambda item: item[1])[0]
+
+	def _personal_boost(self, word, scale):
+		count = self._personal_counts.get(word.lower(), 0)
+		return scale * math.log1p(count) if count else 0.0
+
+	def personal_word_summary(self):
+		top = sorted(self._personal_counts.items(), key=lambda item: item[1], reverse=True)[:5]
+		return len(self._personal_counts), [(self._display_form(word), count) for word, count in top]
 
 	def predict(self, word_buffer, max_predictions=5):
 		"""Get next-word predictions.
@@ -231,7 +268,7 @@ class KneserNeyModel:
 						if len(predictions) >= max_predictions:
 							break
 
-		return predictions[:max_predictions]
+		return [self._display_form(word) for word in predictions[:max_predictions]]
 
 	def _predict_kn(self, word_buffer, max_predictions=5):
 		"""Kneser-Ney smoothed prediction.
@@ -268,15 +305,25 @@ class KneserNeyModel:
 		# These provide backoff for words not seen in the current context
 		for word, _ in self._unigram_candidates[: max_predictions * 3]:
 			candidates.add(word)
+		for word, _ in sorted(self._personal_counts.items(), key=lambda item: item[1], reverse=True)[
+			: max_predictions * 3
+		]:
+			candidates.add(word)
 
 		if not candidates:
 			return []
 
 		# Score each candidate by interpolated KN probability
-		scored = [(word, self._kn_probability(word, word_buffer)) for word in candidates]
+		scored = [
+			(
+				word,
+				self._kn_probability(word, word_buffer) + self._personal_boost(word, 0.01),
+			)
+			for word in candidates
+		]
 		scored.sort(key=lambda x: x[1], reverse=True)
 
-		return [word for word, _ in scored[:max_predictions]]
+		return [self._display_form(word) for word, _ in scored[:max_predictions]]
 
 	def _kn_probability(self, word, word_buffer):
 		"""Compute interpolated Kneser-Ney probability for a word.
@@ -393,8 +440,13 @@ class KneserNeyModel:
 				if word.startswith(partial_lower) and word not in known:
 					matching.append((word, count))
 
+		known = {word for word, _ in matching}
+		for word in self._personal_counts:
+			if word.startswith(partial_lower) and word not in known:
+				matching.append((word, 0))
+		matching = [(word, count + self._personal_counts.get(word, 0) * 1000) for word, count in matching]
 		matching.sort(key=lambda x: x[1], reverse=True)
-		return [w for w, _ in matching[:max_predictions]]
+		return [self._display_form(w) for w, _ in matching[:max_predictions]]
 
 	def _predict_partial_kn(self, partial, word_buffer, max_predictions=5):
 		"""KN-smoothed partial-word prediction.
@@ -430,14 +482,25 @@ class KneserNeyModel:
 				if word.startswith(partial_lower):
 					candidates.add(word)
 
+		for word in self._personal_counts:
+			if word.startswith(partial_lower):
+				candidates.add(word)
 		if not candidates:
 			return []
 
-		# Score by KN probability
-		scored = [(word, self._kn_probability(word, word_buffer)) for word in candidates]
+		# Score by KN probability plus a personal-vocabulary boost.
+		# Partial completion is where personal words should surface
+		# fastest, so the boost is stronger here than next-word.
+		scored = [
+			(
+				word,
+				self._kn_probability(word, word_buffer) + self._personal_boost(word, 0.2),
+			)
+			for word in candidates
+		]
 		scored.sort(key=lambda x: x[1], reverse=True)
 
-		return [word for word, _ in scored[:max_predictions]]
+		return [self._display_form(word) for word, _ in scored[:max_predictions]]
 
 	def to_dict(self):
 		"""Serialize raw counts for persistence.
@@ -445,7 +508,17 @@ class KneserNeyModel:
 		Format is identical to the original: {"bigrams": {...}, "trigrams": {...}}
 		Derived statistics are NOT saved; they are recomputed at load time.
 		"""
-		return {"bigrams": self._bigrams, "trigrams": self._trigrams}
+		return {
+			"bigrams": self._bigrams,
+			"trigrams": self._trigrams,
+			"personalWords": {
+				word: {
+					"count": count,
+					"forms": self._personal_forms.get(word, {}),
+				}
+				for word, count in self._personal_counts.items()
+			},
+		}
 
 	@property
 	def bigrams(self):
@@ -475,6 +548,12 @@ DEFAULT_CONFIG = {
 	"beepBeforePredictions": True,
 	"announceAutomaticPredictions": True,
 	"announcePartialPredictions": False,
+	"predictionPitchOffset": 0,
+	"partialAnnouncementDelayMs": 150,
+	"concisePartialAnnouncements": False,
+	"tabAcceptsPartialPrediction": False,
+	"numberKeysAcceptAnnouncedPredictions": False,
+	"numberSelectionTimeoutSeconds": 4,
 	"learningEnabled": True,
 	"disableInTerminals": True,
 	"appListMode": "allExceptExcluded",
@@ -492,6 +571,12 @@ CONFIG_SPEC = {
 	"beepBeforePredictions": "boolean(default=true)",
 	"announceAutomaticPredictions": "boolean(default=true)",
 	"announcePartialPredictions": "boolean(default=false)",
+	"predictionPitchOffset": "integer(default=0,min=-50,max=100)",
+	"partialAnnouncementDelayMs": "integer(default=150,min=0,max=1000)",
+	"concisePartialAnnouncements": "boolean(default=false)",
+	"tabAcceptsPartialPrediction": "boolean(default=false)",
+	"numberKeysAcceptAnnouncedPredictions": "boolean(default=false)",
+	"numberSelectionTimeoutSeconds": "integer(default=4,min=1,max=10)",
 	"learningEnabled": "boolean(default=true)",
 	"disableInTerminals": "boolean(default=true)",
 	"appListMode": "string(default=allExceptExcluded)",
@@ -637,6 +722,110 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		)
 		sizer.Add(self.announcePartialCheckbox, border=10, flag=wx.BOTTOM)
 
+		# Prediction pitch. Zero keeps the normal NVDA voice pitch;
+		# positive values speak predictions higher, negative values lower.
+		# Some synthesizers ignore pitch commands, so this is best-effort.
+		sizer.Add(
+			wx.StaticText(
+				self,
+				label="Prediction pitch change (-50 to 100, 0 is normal pitch):",
+			),
+			border=10,
+			flag=wx.TOP | wx.BOTTOM,
+		)
+		self.predictionPitchSpinner = wx.SpinCtrl(
+			self,
+			min=-50,
+			max=100,
+			value=str(self._to_int(settings.get("predictionPitchOffset", 0), default=0)),
+		)
+		sizer.Add(self.predictionPitchSpinner, border=10, flag=wx.BOTTOM)
+
+		# Delay before spoken partial suggestions. Shorter feels faster;
+		# longer waits for a typing pause and reduces chatter.
+		sizer.Add(
+			wx.StaticText(
+				self,
+				label="Partial suggestion announcement delay in milliseconds (0-1000):",
+			),
+			border=10,
+			flag=wx.TOP | wx.BOTTOM,
+		)
+		self.partialDelaySpinner = wx.SpinCtrl(
+			self,
+			min=0,
+			max=1000,
+			value=str(
+				self._to_int(settings.get("partialAnnouncementDelayMs", 150), default=150),
+			),
+		)
+		sizer.Add(self.partialDelaySpinner, border=10, flag=wx.BOTTOM)
+
+		# Concise automatic partial announcements omit the
+		# "Suggestions:" prefix so the first useful word is spoken
+		# before typing echo interrupts it. Labeled stays the default
+		# because a bare word list can be unclear without a beep or
+		# a different prediction pitch.
+		self.concisePartialCheckbox = wx.CheckBox(
+			self,
+			label="Speak automatic partial suggestions without the word Suggestions first",
+		)
+		self.concisePartialCheckbox.SetValue(
+			self._to_bool(
+				settings.get("concisePartialAnnouncements", False),
+				default=False,
+			),
+		)
+		sizer.Add(self.concisePartialCheckbox, border=10, flag=wx.BOTTOM)
+
+		# Opt-in Lightkey-style Tab acceptance. Off by default because
+		# Tab normally moves out of edit boxes. When on, Tab accepts
+		# only an active partial-word prediction; Escape dismisses
+		# predictions so the next Tab moves focus normally. Space is
+		# never used for acceptance.
+		self.tabAcceptCheckbox = wx.CheckBox(
+			self,
+			label="Tab accepts the first partial-word prediction (Escape dismisses predictions)",
+		)
+		self.tabAcceptCheckbox.SetValue(
+			self._to_bool(
+				settings.get("tabAcceptsPartialPrediction", False),
+				default=False,
+			),
+		)
+		sizer.Add(self.tabAcceptCheckbox, border=10, flag=wx.BOTTOM)
+
+		# Optional plain-number acceptance after an announcement.
+		# This avoids NVDA+Control+number while typing, but can
+		# capture a digit the user meant to type, so it is off by
+		# default and only armed briefly after predictions speak.
+		self.numberAcceptCheckbox = wx.CheckBox(
+			self,
+			label="Number keys accept predictions for a few seconds after they are announced",
+		)
+		self.numberAcceptCheckbox.SetValue(
+			self._to_bool(
+				settings.get("numberKeysAcceptAnnouncedPredictions", False),
+				default=False,
+			),
+		)
+		sizer.Add(self.numberAcceptCheckbox, border=10, flag=wx.BOTTOM)
+		sizer.Add(
+			wx.StaticText(
+				self,
+				label="Number-key acceptance window in seconds (1-10):",
+			),
+			border=10,
+			flag=wx.TOP | wx.BOTTOM,
+		)
+		self.numberTimeoutSpinner = wx.SpinCtrl(
+			self,
+			min=1,
+			max=10,
+			value=str(self._to_int(settings.get("numberSelectionTimeoutSeconds", 4), default=4)),
+		)
+		sizer.Add(self.numberTimeoutSpinner, border=10, flag=wx.BOTTOM)
+
 		# Learning enabled
 		self.learningCheckbox = wx.CheckBox(self, label="Learn from my writing")
 		self.learningCheckbox.SetValue(self._to_bool(settings.get("learningEnabled", True)))
@@ -748,6 +937,12 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		settings["beepBeforePredictions"] = self.beepCheckbox.IsChecked()
 		settings["announceAutomaticPredictions"] = self.announceAutomaticCheckbox.IsChecked()
 		settings["announcePartialPredictions"] = self.announcePartialCheckbox.IsChecked()
+		settings["predictionPitchOffset"] = int(self.predictionPitchSpinner.GetValue())
+		settings["partialAnnouncementDelayMs"] = int(self.partialDelaySpinner.GetValue())
+		settings["concisePartialAnnouncements"] = self.concisePartialCheckbox.IsChecked()
+		settings["tabAcceptsPartialPrediction"] = self.tabAcceptCheckbox.IsChecked()
+		settings["numberKeysAcceptAnnouncedPredictions"] = self.numberAcceptCheckbox.IsChecked()
+		settings["numberSelectionTimeoutSeconds"] = int(self.numberTimeoutSpinner.GetValue())
 		settings["learningEnabled"] = self.learningCheckbox.IsChecked()
 		settings["useSmoothing"] = self.smoothingCheckbox.IsChecked()
 		if _ONNX_AVAILABLE:
@@ -797,6 +992,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._prediction_app_name = ""
 		self._partial_announce_generation = 0
 		self._last_announced_partials = []
+		self._number_selection_until = 0.0
+		self._number_selection_is_partial = False
 		self._inserting_prediction = False
 		self._refresh_settings()
 		self._lstm_predictor = None
@@ -811,6 +1008,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				except Exception:
 					self._lstm_predictor = None
 		self._save_lock = threading.Lock()
+		self._last_learning_save = time.monotonic()
 		self._dirty = False  # True when n-grams have been modified
 		self._last_ending_char = None  # Last punctuation that ended a word (for spacing/capitalization)
 		# Register settings panel with NVDA
@@ -841,6 +1039,33 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			settings.get("announcePartialPredictions", False),
 			default=False,
 		)
+		try:
+			pitch_offset = int(settings.get("predictionPitchOffset", 0))
+		except (TypeError, ValueError):
+			pitch_offset = 0
+		self._prediction_pitch_offset = max(-50, min(100, pitch_offset))
+		try:
+			partial_delay = int(settings.get("partialAnnouncementDelayMs", 150))
+		except (TypeError, ValueError):
+			partial_delay = 150
+		self._partial_announcement_delay_ms = max(0, min(1000, partial_delay))
+		self._concise_partial_announcements = to_bool(
+			settings.get("concisePartialAnnouncements", False),
+			default=False,
+		)
+		self._tab_accepts_partial = to_bool(
+			settings.get("tabAcceptsPartialPrediction", False),
+			default=False,
+		)
+		self._number_keys_accept = to_bool(
+			settings.get("numberKeysAcceptAnnouncedPredictions", False),
+			default=False,
+		)
+		try:
+			number_timeout = int(settings.get("numberSelectionTimeoutSeconds", 4))
+		except (TypeError, ValueError):
+			number_timeout = 4
+		self._number_selection_timeout_seconds = max(1, min(10, number_timeout))
 		self._learning_enabled = to_bool(settings.get("learningEnabled", True))
 		self._disable_in_terminals = to_bool(settings.get("disableInTerminals", True))
 		self._app_list_mode = (
@@ -861,6 +1086,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._partial_predictions = []
 		self._prediction_app_name = ""
 		self._last_announced_partials = []
+		self._number_selection_until = 0.0
 		self._partial_announce_generation += 1
 
 	@staticmethod
@@ -1030,6 +1256,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._model.load(
 					data.get("bigrams", {}),
 					data.get("trigrams", {}),
+					data.get("personalWords", {}),
 				)
 				return
 		except Exception:
@@ -1060,6 +1287,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			# Don't crash NVDA if saving fails
 			pass
+
+	def _maybe_save_learning(self):
+		"""Save learning periodically, not only on clean NVDA exit."""
+		now = time.monotonic()
+		if now - getattr(self, "_last_learning_save", 0.0) >= 300:
+			self._last_learning_save = now
+			self._save_ngrams()
 
 	def _get_predictions(self):
 		"""Get word predictions based on the current word buffer.
@@ -1116,6 +1350,55 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if self._beep_enabled:
 			tones.beep(660, 50)
 
+	def _speak_prediction_message(self, text):
+		"""Speak a prediction message, optionally at a different pitch.
+
+		PitchCommand changes pitch for this utterance only. Some
+		synthesizers ignore it, so fall back to a normal message if
+		the speech sequence cannot be spoken.
+		"""
+		offset = getattr(self, "_prediction_pitch_offset", 0)
+		if not offset:
+			ui.message(text)
+			return
+		try:
+			speech.speak([PitchCommand(offset=offset), text, PitchCommand()])
+		except Exception:
+			ui.message(text)
+
+	def _arm_number_selection(self, is_partial):
+		"""Briefly let plain number keys accept announced predictions."""
+		if getattr(self, "_number_keys_accept", False):
+			self._number_selection_is_partial = is_partial
+			self._number_selection_until = time.monotonic() + getattr(
+				self,
+				"_number_selection_timeout_seconds",
+				4,
+			)
+
+	def _disarm_number_selection(self):
+		self._number_selection_until = 0.0
+
+	def _number_selection_index(self, digit, now=None):
+		"""Return prediction index for a digit, or None to type it."""
+		if not getattr(self, "_number_keys_accept", False) or not self._enabled:
+			return None
+		if now is None:
+			now = time.monotonic()
+		if now > getattr(self, "_number_selection_until", 0.0):
+			return None
+		index = 9 if digit == "0" else int(digit) - 1
+		predictions = (
+			self._partial_predictions
+			if getattr(self, "_number_selection_is_partial", False)
+			else self._predictions
+		)
+		if index < 0 or index >= len(predictions):
+			return None
+		if not self._can_predict():
+			return None
+		return index
+
 	def _announce_predictions(self):
 		"""Announce the current predictions through NVDA speech."""
 		if not self._enabled or not self._predictions:
@@ -1125,7 +1408,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		parts = []
 		for i, word in enumerate(self._predictions):
 			parts.append(f"{i + 1}. {word}")
-		ui.message("Predictions: " + ". ".join(parts) + ".")
+		self._speak_prediction_message("Predictions: " + ". ".join(parts) + ".")
+		self._arm_number_selection(is_partial=False)
 
 	def _announce_partial_predictions(self):
 		"""Announce partial-word predictions through NVDA speech."""
@@ -1136,13 +1420,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		parts = []
 		for i, word in enumerate(self._partial_predictions):
 			parts.append(f"{i + 1}. {word}")
-		ui.message("Suggestions: " + ". ".join(parts) + ".")
+		self._speak_prediction_message("Suggestions: " + ". ".join(parts) + ".")
+		self._arm_number_selection(is_partial=True)
 
 	def _schedule_partial_announcement(self):
 		"""Speak refined partial suggestions after a short typing pause."""
 		if not self._announce_partial:
 			return
-		suggestions = self._partial_predictions[:3]
+		suggestions = self._partial_predictions[: self._max_predictions]
 		if not suggestions or suggestions == self._last_announced_partials:
 			return
 		self._partial_announce_generation += 1
@@ -1154,14 +1439,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 			if current_word != self._current_word or not self._can_predict():
 				return
-			current = self._partial_predictions[:3]
+			current = self._partial_predictions[: self._max_predictions]
 			if not current or current == self._last_announced_partials:
 				return
 			self._last_announced_partials = list(current)
 			self._beep()
-			ui.message("Suggestions: " + ", ".join(current) + ".")
+			message = ", ".join(current) + "."
+			if not getattr(self, "_concise_partial_announcements", False):
+				message = "Suggestions: " + message
+			self._speak_prediction_message(message)
+			self._arm_number_selection(is_partial=True)
 
-		wx.CallLater(300, announce)
+		wx.CallLater(getattr(self, "_partial_announcement_delay_ms", 150), announce)
 
 	def _learn_from_word(self, word):
 		"""Record a completed word in context and, if enabled, learning.
@@ -1171,10 +1460,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		"""
 		if not word:
 			return
+		form = word
 		word = word.lower()
 		if self._learning_enabled:
-			self._model.learn(word, self._word_buffer)
+			self._model.learn(word, self._word_buffer, form=form)
 			self._dirty = True
+			self._maybe_save_learning()
 		self._word_buffer.append(word)
 		if len(self._word_buffer) > 8:
 			self._word_buffer.pop(0)
@@ -1353,7 +1644,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		category=SCRIPT_CATEGORY,
 	)
 	def script_acceptFirstPrediction(self, gesture):
-		"""Accept the top suggestion without taking over Tab or Space.
+		"""Accept the top suggestion through an assignable command.
 
 		No default gesture is assigned. A user who needs one-handed
 		acceptance can assign a key that is safe in their applications
@@ -1364,6 +1655,139 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._accept_prediction(0, is_partial=True)
 		elif self._predictions:
 			self._accept_prediction(0)
+
+	def _tab_should_accept_partial(self):
+		"""True only for opt-in Tab acceptance of an active partial."""
+		return bool(
+			getattr(self, "_tab_accepts_partial", False)
+			and self._enabled
+			and len(getattr(self, "_current_word", "")) >= self.MIN_PARTIAL_LENGTH
+			and getattr(self, "_partial_predictions", [])
+			and self._can_predict()
+		)
+
+	def _dismiss_predictions(self):
+		"""Dismiss current predictions without clearing the typed word."""
+		had_predictions = bool(getattr(self, "_partial_predictions", []) or getattr(self, "_predictions", []))
+		self._partial_predictions = []
+		self._predictions = []
+		self._last_announced_partials = []
+		self._disarm_number_selection()
+		self._partial_announce_generation += 1
+		return had_predictions
+
+	@scriptHandler.script(
+		gesture="kb:tab",
+		description="Accept first partial-word prediction if Tab acceptance is enabled; otherwise Tab normally",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_tabAcceptPartialPrediction(self, gesture):
+		if self._tab_should_accept_partial():
+			self._accept_prediction(0, is_partial=True)
+		else:
+			gesture.send()
+
+	@scriptHandler.script(
+		gesture="kb:escape",
+		description="Dismiss Word Predictor predictions if Tab or number-key acceptance is enabled; otherwise Escape normally",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_escapeDismissPredictions(self, gesture):
+		if (
+			getattr(self, "_tab_accepts_partial", False) or getattr(self, "_number_keys_accept", False)
+		) and self._dismiss_predictions():
+			ui.message("Predictions dismissed")
+		else:
+			gesture.send()
+
+	def _handle_number_key(self, digit, gesture):
+		index = self._number_selection_index(digit)
+		if index is None:
+			gesture.send()
+			return
+		is_partial = self._number_selection_is_partial
+		self._disarm_number_selection()
+		self._accept_prediction(index, is_partial=is_partial)
+
+	@scriptHandler.script(
+		gesture="kb:1",
+		description="Accept announced prediction 1 if number-key acceptance is armed; otherwise type 1",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey1(self, gesture):
+		self._handle_number_key("1", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:2",
+		description="Accept announced prediction 2 if number-key acceptance is armed; otherwise type 2",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey2(self, gesture):
+		self._handle_number_key("2", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:3",
+		description="Accept announced prediction 3 if number-key acceptance is armed; otherwise type 3",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey3(self, gesture):
+		self._handle_number_key("3", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:4",
+		description="Accept announced prediction 4 if number-key acceptance is armed; otherwise type 4",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey4(self, gesture):
+		self._handle_number_key("4", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:5",
+		description="Accept announced prediction 5 if number-key acceptance is armed; otherwise type 5",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey5(self, gesture):
+		self._handle_number_key("5", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:6",
+		description="Accept announced prediction 6 if number-key acceptance is armed; otherwise type 6",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey6(self, gesture):
+		self._handle_number_key("6", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:7",
+		description="Accept announced prediction 7 if number-key acceptance is armed; otherwise type 7",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey7(self, gesture):
+		self._handle_number_key("7", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:8",
+		description="Accept announced prediction 8 if number-key acceptance is armed; otherwise type 8",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey8(self, gesture):
+		self._handle_number_key("8", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:9",
+		description="Accept announced prediction 9 if number-key acceptance is armed; otherwise type 9",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey9(self, gesture):
+		self._handle_number_key("9", gesture)
+
+	@scriptHandler.script(
+		gesture="kb:0",
+		description="Accept announced prediction 0 if number-key acceptance is armed; otherwise type 0",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_numberKey0(self, gesture):
+		self._handle_number_key("0", gesture)
 
 	@scriptHandler.script(
 		description="Add the current application to Word Predictor allowed applications",
@@ -1413,6 +1837,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			f"states {states or 'none'}, "
 			f"prediction {'allowed' if self._can_predict(obj) else 'not allowed'}",
 		)
+
+	@scriptHandler.script(
+		description="Report Word Predictor personal learning summary",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_reportPersonalLearning(self, gesture):
+		count, top = self._model.personal_word_summary()
+		if not count:
+			ui.message("Word Predictor personal learning: no personal words learned yet")
+			return
+		top_text = ", ".join(f"{word} {word_count}" for word, word_count in top)
+		ui.message(f"Word Predictor personal learning: {count} personal words. Top: {top_text}")
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+control+1",
@@ -1539,6 +1975,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		nextHandler()
 		if self._inserting_prediction:
 			return
+		if not ch.isdigit():
+			self._disarm_number_selection()
 		app_name = self._current_app_name(obj)
 		if app_name and app_name != "nvda":
 			self._last_app_name = app_name
@@ -1560,7 +1998,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 
 		if ch.isalpha() or ch == "'":
-			self._current_word += ch.lower()
+			self._current_word += ch
 			if len(self._current_word) == 1:
 				self._predictions = []
 			if len(self._current_word) >= self.MIN_PARTIAL_LENGTH:

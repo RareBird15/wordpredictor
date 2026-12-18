@@ -23,10 +23,10 @@ addon_info = AddonInfo(
 	# Translators: Long description to be shown for this add-on on add-on information from add-on store
 	addon_description=_("""Watches what you type and predicts the next word using n-gram analysis with Kneser-Ney smoothing. Predictions are announced through NVDA's speech engine and can be accepted with NVDA+Control+number keys (1 through 0). Learns from your writing over time. Includes partial-word prediction and terminal auto-detection and a custom app exclusion list and a settings panel."""),
 	# version
-	addon_version="1.7.2",
+	addon_version="1.8.0",
 	# Brief changelog for this version
 	# Translators: what's new content for the add-on version to be shown in the add-on store
-	addon_changelog=_("""Fixed app exclusions such as winword.exe, added allowed and excluded application lists, clarified speech without a beep, made partial suggestions refine as you type with optional spoken announcements, and added an assignable accept-first-prediction command without taking over Tab or Space."""),
+	addon_changelog=_("""Added prediction pitch, adjustable partial-suggestion timing, optional concise announcements, opt-in Tab and plain number-key acceptance, and stronger personal learning that preserves capitalization."""),
 	# Author(s)
 	addon_author="Lanie Carmelo-Molinar <lanie@lanie.work>",
 	# URL for the add-on documentation support

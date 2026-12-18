@@ -49,6 +49,18 @@ def install_nvda_stubs():
 	tones = cast(Any, types.ModuleType("tones"))
 	tones.beep = lambda *args: None
 
+	speech = cast(Any, types.ModuleType("speech"))
+	speech.spoken = []
+	speech.speak = lambda sequence: speech.spoken.append(sequence)
+	speech_commands = cast(Any, types.ModuleType("speech.commands"))
+
+	class PitchCommand:
+		def __init__(self, offset=0):
+			self.offset = offset
+
+	speech_commands.PitchCommand = PitchCommand
+	speech.commands = speech_commands
+
 	ui = cast(Any, types.ModuleType("ui"))
 	ui.message = lambda message: None
 
@@ -74,6 +86,8 @@ def install_nvda_stubs():
 			"gui.settingsDialogs": settings_dialogs,
 			"scriptHandler": script_handler,
 			"tones": tones,
+			"speech": speech,
+			"speech.commands": speech_commands,
 			"ui": ui,
 			"wx": wx,
 			"controlTypes": control_types,
@@ -190,6 +204,92 @@ class PartialPredictionTests(unittest.TestCase):
 		model = word_predictor.KneserNeyModel(use_smoothing=False)
 		model.load(bigrams, {})
 		self.assertEqual(model.predict_partial("tha", [], 1), ["thanks"])
+
+
+class PredictionSpeechTests(unittest.TestCase):
+	def test_pitch_offset_wraps_prediction_message(self):
+		plugin = make_plugin()
+		plugin._prediction_pitch_offset = 40
+		word_predictor.speech.spoken.clear()
+		plugin._speak_prediction_message("Suggestions: thanks.")
+		sequence = word_predictor.speech.spoken[-1]
+		self.assertEqual(sequence[0].offset, 40)
+		self.assertEqual(sequence[1], "Suggestions: thanks.")
+		self.assertEqual(sequence[2].offset, 0)
+
+	def test_partial_delay_default_is_faster_than_old_fixed_delay(self):
+		self.assertEqual(word_predictor.DEFAULT_CONFIG["partialAnnouncementDelayMs"], 150)
+
+
+class TabAcceptanceTests(unittest.TestCase):
+	def test_tab_acceptance_is_opt_in_and_partial_only(self):
+		plugin = make_plugin()
+		plugin._current_word = "tha"
+		plugin._partial_predictions = ["thanks"]
+		plugin._predictions = ["for"]
+		plugin._tab_accepts_partial = False
+		plugin._can_predict = lambda obj=None: True
+		self.assertFalse(plugin._tab_should_accept_partial())
+		plugin._tab_accepts_partial = True
+		self.assertTrue(plugin._tab_should_accept_partial())
+		plugin._partial_predictions = []
+		self.assertFalse(plugin._tab_should_accept_partial())
+
+	def test_escape_dismissal_clears_predictions_but_keeps_typed_word(self):
+		plugin = make_plugin()
+		plugin._current_word = "tha"
+		plugin._partial_predictions = ["thanks"]
+		plugin._predictions = ["for"]
+		plugin._last_announced_partials = ["thanks"]
+		plugin._partial_announce_generation = 3
+		self.assertTrue(plugin._dismiss_predictions())
+		self.assertEqual(plugin._current_word, "tha")
+		self.assertEqual(plugin._partial_predictions, [])
+		self.assertEqual(plugin._predictions, [])
+		self.assertEqual(plugin._partial_announce_generation, 4)
+
+
+class SettingsSaveTests(unittest.TestCase):
+	def test_every_config_key_is_saved_by_settings_panel(self):
+		source = MODULE_PATH.read_text(encoding="utf-8")
+		for key in word_predictor.DEFAULT_CONFIG:
+			if key == "useLstm":
+				continue  # Saved only when the optional LSTM control exists.
+			self.assertIn(f'settings["{key}"]', source, key)
+
+
+class NumberSelectionTests(unittest.TestCase):
+	def test_number_keys_only_accept_while_armed(self):
+		plugin = make_plugin()
+		plugin._predictions = ["the", "a", "your"]
+		plugin._partial_predictions = []
+		plugin._number_keys_accept = True
+		plugin._number_selection_timeout_seconds = 4
+		plugin._can_predict = lambda obj=None: True
+		plugin._arm_number_selection(is_partial=False)
+		until = plugin._number_selection_until
+		self.assertEqual(plugin._number_selection_index("2", now=until - 1), 1)
+		self.assertIsNone(plugin._number_selection_index("9", now=until - 1))
+		self.assertIsNone(plugin._number_selection_index("2", now=until + 1))
+		plugin._number_keys_accept = False
+		self.assertIsNone(plugin._number_selection_index("2", now=until - 1))
+
+
+class PersonalLearningTests(unittest.TestCase):
+	def test_personal_word_surfaces_with_capitalization(self):
+		model = word_predictor.KneserNeyModel(use_smoothing=True)
+		model.load(
+			{"the": {"word": 1000, "words": 900, "world": 800, "work": 700}},
+			{},
+		)
+		for context in (["i", "use"], ["about"], ["the"], ["my"], ["update"]):
+			model.learn("wordpredictor", context, form="WordPredictor")
+		self.assertEqual(model.predict_partial("wo", ["the"], 5)[0], "WordPredictor")
+		data = model.to_dict()
+		self.assertEqual(data["personalWords"]["wordpredictor"]["count"], 5)
+		self.assertEqual(
+			data["personalWords"]["wordpredictor"]["forms"]["WordPredictor"], 5
+		)
 
 
 if __name__ == "__main__":

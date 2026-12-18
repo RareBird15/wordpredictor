@@ -15,11 +15,16 @@ This add-on solves those problems by working inside NVDA itself. No external TTS
 ## Features
 
 - **Proactive prediction:** After you complete a word (press space or punctuation), NVDA announces up to 5 predicted next words.
-- **Partial-word prediction:** Suggestions refine on every character as you type. Press NVDA+Alt+O to hear them on demand, or turn on automatic partial-word announcements in Settings.
+- **Partial-word prediction:** Suggestions refine on every character as you type. Press NVDA+Alt+O to hear them on demand, or turn on automatic partial-word announcements in Settings. Automatic partial announcements use the same number-of-predictions setting as next-word and on-demand predictions.
 - **Speech with or without a beep:** The beep and spoken predictions are separate settings, so predictions can be spoken without a beep.
+- **Prediction pitch:** Predictions can be spoken at a higher or lower pitch than normal NVDA speech. Set the pitch change from -50 to 100 in Settings; 0 keeps normal pitch. Some synthesizers ignore pitch changes.
+- **Concise partial announcements:** Automatic partial suggestions can omit the word “Suggestions” so the first useful word is spoken before typing echo interrupts it. Labeled announcements remain the default.
+- **Optional Tab acceptance:** Tab can accept the first partial-word prediction, Lightkey-style, only if enabled in Settings. It is off by default because Tab normally moves out of edit boxes. Escape dismisses predictions so the next Tab moves focus normally. Space is never used for acceptance.
+- **Partial announcement delay:** Spoken partial-word suggestions wait 150 milliseconds by default after typing. The delay can be set from 0 to 1000 milliseconds in Settings; shorter feels faster, longer reduces chatter.
 - **Keyboard selection:** Press NVDA+Control+1 through NVDA+Control+0 to accept a prediction. The word is typed automatically.
-- **One-handed acceptance option:** “Accept the first word prediction” has no default key. Assign a key that is safe in your applications through NVDA Input Gestures. WordPredictor does not take over Tab or Space, because Tab must still move out of edit boxes and Space must still type a space.
-- **Learns from your writing:** The n-gram model updates in real time as you type, learning your vocabulary and word patterns.
+- **Optional number-key selection:** After predictions are announced, plain number keys 1 through 0 can accept them for a few seconds. This is off by default because it can capture a digit you meant to type; Escape cancels, typing letters cancels, and numbers type normally after the window ends.
+- **One-handed acceptance option:** “Accept the first word prediction” has no default key. Assign a key that is safe in your applications through NVDA Input Gestures. WordPredictor does not take over Space, because Space must still type a space. Tab acceptance is available only as an opt-in setting for partial-word predictions; Escape dismisses predictions so the next Tab moves focus normally.
+- **Learns from your writing:** The n-gram model updates in real time as you type, learning your vocabulary and word patterns. Personal words get a ranking boost, capitalization such as WordPredictor is preserved, and learning saves periodically as well as on exit.
 - **Persistent learning:** Learned data saves to your NVDA user config and accumulates across restarts.
 - **Pre-trained:** Ships with n-gram data trained on published writing and common English word pairs, including contractions.
 - **Toggle on/off:** Press NVDA+Alt+P to toggle prediction on or off.
@@ -41,6 +46,7 @@ This add-on solves those problems by working inside NVDA itself. No external TTS
 | Unassigned | Accept the first word prediction; assign a one-handed key in Input Gestures |
 | Unassigned | Add the current application to the allowed or excluded list |
 | Unassigned | Report Word Predictor focus information for troubleshooting |
+| Unassigned | Report Word Predictor personal learning summary |
 
 All key bindings can be remapped in NVDA's Input Gestures dialog under the "Word Predictor" category.
 
