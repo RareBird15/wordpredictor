@@ -15,18 +15,24 @@ Ev pêvek bi xebata di hundirê NVDA de van pirsgirêkan çareser dike. TTS-ya d
 ## Taybetmendî
 
 - **Pêşbînîkirina proaktîf:** Piştî ku hûn peyvekê temam dikin (valahî an jî nîşaneyên rastnivîsê bikirtînin), NVDA heta 5 peyvên pêşbînîkirî yên din radigihîne.
-- **Pêşbînîkirina qismî ya peyvê:** Beşek ji peyvekê binivîse û NVDA+Alt+O bikirtîne da ku pêşniyarên ku tiştê ku hûn dinivîsin temam dikin bistînin.
-- **Hişyariya bihîstbar:** Berî ku pêşbîniyan werin ragihandin, dengek kurt lê dide (dikare were mîhengkirin).
-- **Hilbijartina klavyeyê:** Ji bo qebûlkirina pêşbîniyekê 1-5 bikirtînin. Peyv bixweber tê nivîsandin.
-- **Ji nivîsandina te fêr dibe:** Modela n-gramê dema ku tu dinivîsî di wextê rast de nûve dibe, ferheng û qalibên peyvan fêr dibe.
+- **Partial-word prediction:** Suggestions refine on every character as you type. Press NVDA+Alt+O to hear them on demand, or turn on automatic partial-word announcements in Settings. Automatic partial announcements use the same number-of-predictions setting as next-word and on-demand predictions.
+- **Speech with or without a beep:** The beep and spoken predictions are separate settings, so predictions can be spoken without a beep.
+- **Prediction pitch:** Predictions can be spoken at a higher or lower pitch than normal NVDA speech. Set the pitch change from -50 to 100 in Settings; 0 keeps normal pitch. Some synthesizers ignore pitch changes.
+- **Concise partial announcements:** Automatic partial suggestions can omit the word “Suggestions” so the first useful word is spoken before typing echo interrupts it. Labeled announcements remain the default.
+- **Optional Tab acceptance:** Tab can accept the first partial-word prediction, Lightkey-style, only if enabled in Settings. It is off by default because Tab normally moves out of edit boxes. Escape dismisses predictions so the next Tab moves focus normally. Space is never used for acceptance.
+- **Partial announcement delay:** Spoken partial-word suggestions wait 150 milliseconds by default after typing. The delay can be set from 0 to 1000 milliseconds in Settings; shorter feels faster, longer reduces chatter.
+- **Keyboard selection:** Press NVDA+Control+1 through NVDA+Control+0 to accept a prediction. The word is typed automatically, followed by a space. If you then type punctuation, that space is removed so the punctuation sits directly after the word.
+- **Optional number-key selection:** After predictions are announced, plain number keys 1 through 0 can accept them for a few seconds. This is off by default because it can capture a digit you meant to type; Escape cancels, typing letters cancels, and numbers type normally after the window ends.
+- **One-handed acceptance option:** “Accept the first prediction” has no default key. Assign a key that is safe in your applications through NVDA Input Gestures. WordPredictor does not take over Space, because Space must still type a space. Tab acceptance is available only as an opt-in setting for partial-word predictions; Escape dismisses predictions so the next Tab moves focus normally.
+- **Learns from your writing:** The n-gram model updates in real time as you type, learning your vocabulary and word patterns. Personal words get a ranking boost, capitalization such as WordPredictor is preserved, and learning saves periodically as well as on exit.
 - **Fêrbûna domdar:** Daneyên fêrbûyî di mîhenga bikarhênerê NVDA-ya we de têne hilanîn û di navbera ji nû ve destpêkirinê de kom dibin.
 - **Pêş-perwerdekirî:** Bi daneyên n-gramê yên ku li ser nivîsên weşandî û cotên peyvên hevpar ên Îngilîzî, tevî kurtkirinan, hatine perwerdekirin, tê şandin.
 - **Vekirin/Guherandin:** Ji bo vekirin an girtinê pêşbîniyê NVDA+Alt+P bikirtînin.
 - **Panela Mîhengan:** Ji pencereya diyaloga Mîhengan a NVDAyê hejmartina pêşbîniyan, bip û fêrbûnê mîheng bike.
 - **Bişkokên ji nû ve nexşandî:** Hemû kurtebir di bin "Pêşbînkerê Peyvan" de di diyaloga Jestên Têketinê ya NVDA de xuya dibin.
-- **Li her derê dixebite:** Wekî pêvekek gerdûnî, pêşbînî di her serîlêdanekê de ku hûn nivîsê lê dinivîsin dixebite.
+- **Works in editable fields:** As a global plugin, prediction works in editable text fields, including some document, combobox, Electron, WebView, and contenteditable editors that expose an editable state. It does not predict in read-only or password fields.
 - **Hişyarê Termînalê:** Pêşbîniyê di sepanên termînalê de bixweber neçalak dike (Windows Terminal, PowerShell, CMD, WSL, PuTTY, û 25+ yên din). Dikare di mîhengan de were vemirandin.
-- **Derxistina sepanên xwerû:** Li cihên ku hûn pêşbîniyan naxwazin (muwekîlên MUD, edîtorên kodê, sepanên sohbetê bi fermanên slash, hwd.) di Mîhengan > Pêşbînkerê Peyvan de sepanên xwe zêde bikin. Navekî sepanê ji bo her rêzê.
+- **Application lists:** Work in all applications except an excluded list, or only in an allowed list. Enter names separated by commas; `winword`, `winword.exe`, and a full path all work. Settings buttons and unassigned Input Gestures commands can add the current or last used application without guessing its internal name. For a browser, allowing or excluding the browser covers every site in that browser.
 - **Danîna xalbendîyê bi hişyariya nîşanan:** Dema ku hûn pêşbîniyek piştî xalekê, nîşana pirsê, an xala bangê qebûl dikin, ew bixweber valahiya pêşîn lê zêde dike û tîpa yekem mezin dike. Piştî virgulê, xalxalekê, an xala duyemîn, ew valahiya pêşîn bêyî mezinkirin lê zêde dike.
 
 ## Girêdanên Mifteyê
@@ -37,6 +43,10 @@ Ev pêvek bi xebata di hundirê NVDA de van pirsgirêkan çareser dike. TTS-ya d
 | NVDA+Alt+P | Pêşbînîkirina peyvan vekirî/vemirîne |
 | NVDA+Alt+O | Pêşbîniyan li ser daxwazê daxwaz bike (qismî an tevahî) |
 | NVDA+Alt+L | Fêrbûnê bi destan li ser dîskê tomar bike |
+| Unassigned | Accept the first prediction; assign a one-handed key in Input Gestures |
+| Unassigned | Add the current application to the allowed or excluded list |
+| Unassigned | Report Word Predictor focus information for troubleshooting |
+| Unassigned | Report Word Predictor personal learning summary |
 
 Hemû girêdanên bişkokan dikarin di diyaloga Jestên Têketinê ya NVDA-yê de di bin kategoriya "Pêşbînkerê Peyvan" de ji nû ve werin nexşekirin.
 
@@ -49,10 +59,10 @@ Hemû girêdanên bişkokan dikarin di diyaloga Jestên Têketinê ya NVDA-yê d
 ## Bikaranîn
 
 1. Li her qadeke nivîsê dest bi nivîsandinê bike.
-2. Dema ku hûn piştî peyvekê bişkoja valahiyê bikirtînin, hûn ê dengekî kurt bibihîzin û piştre heta 5 pêşbîniyan lê bidin.
+2. When you press space after a word, you will hear up to 5 predictions, with a beep first only if that setting is on.
 3. Ji bo qebûlkirina pêşbîniya yekem NVDA+Control+1, ji bo ya duyem NVDA+Control+2, û hwd. bikirtînin.
 4. Peyva pêşbînîkirî bixweber bi valahiyek li dû wê tê nivîsandin.
-5. Ji bo pêşbînîkirina perçeyên peyvê, beşek ji peyvekê binivîsin û NVDA+Alt+O bikirtînin.
+5. For partial-word prediction, type part of a word and press NVDA+Alt+O, or enable automatic partial-word announcements so suggestions refine aloud as you type.
 6. Ji bo çalakkirin an jî girtina pêşbîniyê NVDA+Alt+P bikirtînin.
 7. Mîhengan di Menûya NVDA > Mîheng > Pêşbînkerê Peyvan de mîheng bike.
 

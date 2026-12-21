@@ -2,8 +2,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: nvdaaddons\n"
 "Report-Msgid-Bugs-To: 'nvda-translations@groups.io'\n"
-"POT-Creation-Date: 2026-08-17 01:49+0000\n"
-"PO-Revision-Date: 2026-12-14 13:32\n"
+"POT-Creation-Date: 2026-12-21 05:10+0000\n"
+"PO-Revision-Date: 2026-12-21 05:13\n"
 "Last-Translator: \n"
 "Language-Team: Turkish\n"
 "Language: tr_TR\n"
@@ -20,19 +20,15 @@ msgstr ""
 #. Add-on summary/title, usually the user visible name of the add-on
 #. Translators: Summary/title for this add-on
 #. to be shown on installation and add-on information found in add-on store
-#: buildVars.py:21
+#: buildVars.py:26
 msgid "Word Predictor"
 msgstr "Kelime Tahmincisi"
 
-#. Add-on description
-#. Translators: Long description to be shown for this add-on on add-on information from add-on store
-#: buildVars.py:24
+#: buildVars.py:30
 msgid "Watches what you type and predicts the next word using n-gram analysis with Kneser-Ney smoothing. Predictions are announced through NVDA's speech engine and can be accepted with NVDA+Control+number keys (1 through 0). Learns from your writing over time. Includes partial-word prediction and terminal auto-detection and a custom app exclusion list and a settings panel."
 msgstr "Yazdıklarınızı izler ve Kneser-Ney yumuşatma yöntemiyle n-gram analizi kullanarak bir sonraki kelimeyi tahmin eder. Tahminler, NVDA’nın konuşma motoru aracılığıyla duyurulur ve NVDA + Control + sayı tuşları (1’den 0’a kadar) ile kabul edilebilir. Zamanla yazdıklarınızdan öğrenir. Kısmi kelime tahmini, terminal otomatik algılama, özel uygulama hariç tutma listesi ve ayarlar paneli içerir."
 
-#. Brief changelog for this version
-#. Translators: what's new content for the add-on version to be shown in the add-on store
-#: buildVars.py:29
-msgid "Added a setting to silence automatic predictions while keeping on-demand predictions (NVDA+Alt+O) and the numbered acceptance keys working. Useful for users who find constant beeping and speech distracting and only want predictions when they ask for them."
-msgstr "İsteğe bağlı tahminleri (NVDA+Alt+O) ve numaralı kabul tuşlarını çalışır durumda tutarken otomatik tahminleri susturan bir ayar eklendi. Sürekli bip sesi ve konuşmayı dikkat dağıtıcı bulan ve yalnızca tahminlerde bulunmak isteyen kullanıcılar için kullanışlıdır."
+#: buildVars.py:37
+msgid "Concise announcements cover whole-word predictions, Tab can accept the first whole-word prediction, all-caps acronyms keep their capitals, a single prediction is spoken without a number, and predictions jump ahead of queued typing echo."
+msgstr ""
 
