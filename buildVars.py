@@ -30,11 +30,11 @@ addon_info = AddonInfo(
 		"""Watches what you type and predicts the next word using n-gram analysis with Kneser-Ney smoothing. Predictions are announced through NVDA's speech engine and can be accepted with NVDA+Control+number keys (1 through 0). Learns from your writing over time. Includes partial-word prediction and terminal auto-detection and a custom app exclusion list and a settings panel.""",
 	),
 	# version
-	addon_version="1.8.3",
+	addon_version="1.9.0",
 	# Brief changelog for this version
 	# Translators: what's new content for the add-on version to be shown in the add-on store
 	addon_changelog=_(
-		"""Concise announcements cover whole-word predictions, Tab can accept the first whole-word prediction, all-caps acronyms keep their capitals, a single prediction is spoken without a number, and predictions jump ahead of queued typing echo.""",
+		"""Safer typing: accepting a prediction no longer scrambles or deletes text if you keep typing, and punctuation cleanup cannot erase newer characters. New forget-a-word and clear-all-learning options, cleaner learning that skips email/URL/digit fragments, and small atomic learning saves that do not stall typing. The bundled neural predictor now actually loads and predicts, but only as an experimental opt-in that defaults off, loads after startup in the background, and falls back to n-gram predictions on any failure.""",
 	),
 	# Author(s)
 	addon_author="Lanie Carmelo-Molinar <lanie@lanie.work>",
@@ -57,14 +57,14 @@ addon_info = AddonInfo(
 )
 
 # Define the python files that are the sources of your add-on.
-pythonSources: list[str] = ["addon/globalPlugins/*.py"]
+pythonSources: list[str] = ["addon/globalPlugins/*.py", "addon/*.py"]
 
 # Files that contain strings for translation. Usually your python sources
 i18nSources: list[str] = pythonSources + ["buildVars.py"]
 
 # Files that will be ignored when building the nvda-addon file
 # Paths are relative to the addon directory, not to the root directory of your addon sources.
-excludedFiles: list[str] = []
+excludedFiles: list[str] = ["__pycache__/**", "**/__pycache__/**", "**/*.pyc", "**/*.po", "**/*.bak"]
 
 # Base language for the NVDA add-on
 baseLanguage: str = "en"

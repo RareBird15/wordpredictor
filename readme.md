@@ -72,7 +72,7 @@ The add-on uses two prediction engines:
 
 **N-gram model (default):** Uses bigram and trigram analysis with Kneser-Ney smoothing. Fast, lightweight, and learns from your writing in real time. No external dependencies required.
 
-**LSTM neural network (optional):** A small language model trained on 20 million tokens of modern movie and TV dialogue (OpenSubtitles), with a 6-word context window. Provides context-aware predictions that understand natural conversational patterns. Toggle in Settings > Word Predictor. Requires onnxruntime (bundled DLLs included, or install via `pip install onnxruntime`).
+**LSTM neural network (optional):** A small language model trained on 20 million tokens of modern movie and TV dialogue (OpenSubtitles), with a 6-word context window. Provides context-aware predictions that understand natural conversational patterns. Toggle in Settings > Word Predictor. For startup safety, the bundled native neural DLL also requires the separate experimental bundled-neural-DLL setting, which defaults off; without it, predictions use the n-gram model. No separate install is needed for the experimental DLL.
 
 Both engines work together — the LSTM provides context-aware suggestions first, then the n-gram model fills remaining slots with words learned from your own writing.
 
@@ -84,7 +84,7 @@ Both engines work together — the LSTM provides context-aware suggestions first
 - **Three-level interpolation:** Trigram probability is blended with bigram probability, which is blended with unigram continuation probability. This means even words never seen in the exact context still get a probability based on how common they are as continuations.
 - **Partial matching:** When you type part of a word, the add-on searches all n-grams for words that start with what you've typed and ranks them by KN probability
 - **Real-time learning:** Every word you type updates the n-gram counts and derived statistics, so the model adapts to your writing style
-- **Persistent storage:** Learning saves to `wordPredictor_learned.json` in your NVDA user config directory
+- **Persistent storage:** New learning saves as a small delta in `wordPredictor_learned_delta.json` in your NVDA user config directory. Older full learned files still load.
 - **Backward compatible:** Existing learned data from v1.1.0 loads without migration. Smoothing can be turned off in settings to restore the original frequency-based behavior.
 
 The n-gram data is stored as a JSON file and loaded at startup. No external Python dependencies are required.
@@ -94,7 +94,7 @@ The n-gram data is stored as a JSON file and loaded at startup. No external Pyth
 - **NVDA version:** Requires NVDA 2026.1 or later (Python 3.13, 64-bit)
 - **Architecture:** Global plugin using `event_typedCharacter` for input tracking
 - **Prediction engine:** Custom n-gram implementation, no NLTK dependency at runtime
-- **Data file:** ~1.6 MB JSON file with bigram and trigram counts
+- **Data file:** About 25.4 MiB JSON file with bigram and trigram counts, plus about 20.1 MiB for the optional neural model
 - **Config:** Settings stored in NVDA's config under the `wordPredictor` key
 
 ## Changelog

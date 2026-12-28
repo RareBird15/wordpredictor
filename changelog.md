@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.9.0
+
+- Safer acceptance: if you keep typing, move the cursor, or change focus after accepting a prediction, the deferred insertion is cancelled instead of scrambling your text or typing into the wrong field. Synthetic characters from an insertion are matched exactly, so fast real typing is no longer discarded from tracking or learned as fragments.
+- Punctuation cleanup and standalone-"i" capitalization are delayed briefly and cancelled if typing continues, so they cannot backspace newer text. In the worst case during very fast typing, `word .` or a lowercase `i` is left as-is rather than deleting anything.
+- Cursor movement keys and focus changes reset the current word and context, so predictions do not carry a partial word across documents or fields. Browse-mode Space, arrows, Home, and End still work.
+- Cleaner learning: digit, email, URL, domain, and filename fragments are no longer learned, accepted predictions no longer train the model (so an accepted typo cannot reinforce itself), and normal words and apostrophes still learn.
+- New "Forget a learned word" and "Clear all learning" options in Settings, with assignable Input Gestures commands. Clear-all asks for confirmation, and forgotten words stay forgotten after restart.
+- Learning now saves as a small atomic delta file in the background instead of rewriting the full n-gram file on the typing path, so saving no longer stalls NVDA while you type. Older learned files still load.
+- The bundled LSTM neural predictor now actually loads and predicts: installed model/DLL paths, the ONNX Runtime 1.20.1 function table, the logits pointer, and the int64 input element type were all corrected, and the DLL path no longer needs NumPy. For startup safety it is an experimental opt-in only: it requires both the LSTM setting and the separate "Enable experimental bundled neural DLL" setting, which defaults off, loads after NVDA startup on a background thread, and falls back to n-gram predictions on any failure. N-gram prediction remains the default.
+- Wrapped long Settings labels so the Word Predictor settings panel fits NVDA's settings dialog.
+
 ## v1.8.3
 
 - Concise announcements now cover whole-word predictions, dropping "Predictions" as well as "Suggestions".
