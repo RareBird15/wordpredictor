@@ -1308,6 +1308,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	# (QuickMail, all compose modes) rely on the key script alone.
 	SPACE_KEY_DEDUPE_SECONDS = 0.3
 
+	# Caret events also fire for ordinary typing and synthetic
+	# insertion. Ignore caret events that closely follow typing,
+	# and delay other resets briefly so a typed character that
+	# arrives just after its caret event can cancel the reset.
+	# External caret movement (arrows, Home/End, PageUp/PageDown,
+	# mouse click) produces no typed character, so it still resets.
+	CARET_TYPING_IGNORE_SECONDS = 0.35
+	CARET_RESET_DELAY_MS = 75
+
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
 		# Set plugin reference for the settings panel
@@ -1335,6 +1344,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._cleanup_generation = 0
 		self._prediction_space_pending = False
 		self._last_space_key_handled_at = 0.0
+		self._last_typing_activity_at = 0.0
+		self._caret_reset_generation = 0
 		self._space_key_bound = False
 		self._lstm_predictor = None
 		self._lstm_init_state = "not_started"
@@ -1515,6 +1526,50 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._prediction_space_pending = False
 		self._clear_prediction_state()
 		self._disarm_number_selection()
+
+	def _note_typing_activity(self, now=None):
+		"""Mark typing/insertion and cancel any pending caret reset."""
+		if now is None:
+			now = time.monotonic()
+		self._last_typing_activity_at = now
+		self._caret_reset_generation = getattr(self, "_caret_reset_generation", 0) + 1
+
+	def event_caret(self, obj, nextHandler):
+		"""Reset context after external caret movement, without intercepting keys.
+
+		WordPredictor must not bind arrows, Home/End, or
+		PageUp/PageDown: a global-plugin script that calls
+		gesture.send() bypasses NVDA EditableText scripts, so the
+		caret moves but NVDA never speaks the character or line.
+		Caret events are non-intercepting. Typing and synthetic
+		insertion also move the caret, so resets are suppressed
+		near typing activity and delayed briefly; a typed
+		character arriving after its caret event cancels the
+		pending reset. Arrow/Home/End/PageUp/PageDown and mouse
+		clicks produce no typed character, so they still reset.
+		"""
+		nextHandler()
+		try:
+			if not self._can_predict_space_key(obj):
+				return
+			now = time.monotonic()
+			last_typing = getattr(self, "_last_typing_activity_at", 0.0)
+			if last_typing and now - last_typing <= self.CARET_TYPING_IGNORE_SECONDS:
+				return
+			# Cancel deferred acceptance promptly if this was an
+			# arrow/click, while the full context reset waits to
+			# see whether a typed character follows.
+			self._typing_generation = getattr(self, "_typing_generation", 0) + 1
+			self._caret_reset_generation = getattr(self, "_caret_reset_generation", 0) + 1
+			generation = self._caret_reset_generation
+
+			def reset_if_external():
+				if generation == getattr(self, "_caret_reset_generation", 0):
+					self._reset_after_cursor_move()
+
+			wx.CallLater(self.CARET_RESET_DELAY_MS, reset_if_external)
+		except Exception:
+			pass
 
 	@staticmethod
 	def _normalize_app_name(raw):
@@ -1980,35 +2035,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# focus change, so script_spaceKey hands a browse-mode press
 		# back to the tree interceptor instead of sending it raw.
 		"kb:space": "spaceKey",
-		**{
-			f"kb:{key}": "cursorMove"
-			for key in (
-				"leftArrow",
-				"rightArrow",
-				"upArrow",
-				"downArrow",
-				"home",
-				"end",
-				"pageUp",
-				"pageDown",
-			)
-		},
 	}
 	_DYNAMIC_GESTURES: ClassVar[dict] = {
 		"kb:space": "spaceKey",
-		**{
-			f"kb:{key}": "cursorMove"
-			for key in (
-				"leftArrow",
-				"rightArrow",
-				"upArrow",
-				"downArrow",
-				"home",
-				"end",
-				"pageUp",
-				"pageDown",
-			)
-		},
 	}
 	_TRANSIENT_GESTURES: ClassVar[dict] = {
 		"kb:tab": "tabAcceptPartialPrediction",
@@ -2199,6 +2228,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		queue = getattr(self, "_synthetic_chars", None)
 		if queue is None:
 			queue = self._synthetic_chars = deque()
+		self._note_typing_activity(now)
 		for ch in chars:
 			queue.append((ch, now + 0.25))
 		self._inserting_prediction = bool(queue)
@@ -2750,6 +2780,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Record before bookkeeping so the typed space that follows in
 		# editors like Notepad is recognized as the same press.
 		self._last_space_key_handled_at = time.monotonic()
+		self._note_typing_activity(self._last_space_key_handled_at)
 		# The user typed this space themselves, so it is not the
 		# removable space after an accepted prediction.
 		self._prediction_space_pending = False
@@ -2759,20 +2790,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._last_app_name = app_name
 		self._prediction_app_name = app_name
 		self._end_word_on_space()
-
-	@scriptHandler.script(
-		description="Reset word prediction after cursor movement",
-		category=SCRIPT_CATEGORY,
-	)
-	def script_cursorMove(self, gesture):
-		obj = api.getFocusObject()
-		if not self._can_predict_space_key(obj):
-			self._update_space_key_binding(obj)
-			if not self._dispatch_space_to_browse_mode(obj, gesture):
-				gesture.send()
-			return
-		gesture.send()
-		self._reset_after_cursor_move()
 
 	def _handle_number_key(self, digit, gesture):
 		index = self._number_selection_index(digit)
@@ -3050,6 +3067,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def event_typedCharacter(self, obj, nextHandler, ch):
 		"""Track typed characters to build words and trigger predictions."""
 		nextHandler()
+		self._note_typing_activity()
 		if self._consume_synthetic_char(ch):
 			return
 		# Any non-matching character is real typing. It cancels a
