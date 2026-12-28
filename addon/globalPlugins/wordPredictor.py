@@ -433,7 +433,9 @@ class KneserNeyModel:
 					key=lambda x: x[1],
 					reverse=True,
 				)
-				predictions = [p[0] for p in sorted_preds if not self._is_unproven_personal(p[0])][:max_predictions]
+				predictions = [p[0] for p in sorted_preds if not self._is_unproven_personal(p[0])][
+					:max_predictions
+				]
 
 		# Fall back to bigram if trigram didn't find enough
 		if len(predictions) < max_predictions and word_buffer:
@@ -444,7 +446,9 @@ class KneserNeyModel:
 					key=lambda x: x[1],
 					reverse=True,
 				)
-				bigram_preds = [p[0] for p in sorted_preds if not self._is_unproven_personal(p[0])][:max_predictions]
+				bigram_preds = [p[0] for p in sorted_preds if not self._is_unproven_personal(p[0])][
+					:max_predictions
+				]
 				for p in bigram_preds:
 					if p not in predictions:
 						predictions.append(p)
@@ -631,7 +635,15 @@ class KneserNeyModel:
 			if pcount >= MIN_PERSONAL_COUNT and word.startswith(partial_lower) and word not in known:
 				matching.append((word, 0))
 		matching = [
-			(word, count + (self._personal_counts.get(word, 0) * 1000 if self._personal_counts.get(word, 0) >= MIN_PERSONAL_COUNT else 0))
+			(
+				word,
+				count
+				+ (
+					self._personal_counts.get(word, 0) * 1000
+					if self._personal_counts.get(word, 0) >= MIN_PERSONAL_COUNT
+					else 0
+				),
+			)
 			for word, count in matching
 		]
 		matching.sort(key=lambda x: x[1], reverse=True)
@@ -1107,7 +1119,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 				label="Enable experimental bundled neural DLL\n(test only; can crash NVDA, leave off unless testing)",
 			)
 			self.experimentalNeuralCheckbox.SetValue(
-				self._to_bool(settings.get("useExperimentalBundledNeural", False))
+				self._to_bool(settings.get("useExperimentalBundledNeural", False)),
 			)
 			sizer.Add(self.experimentalNeuralCheckbox, border=10, flag=wx.BOTTOM)
 
@@ -1250,9 +1262,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		settings["useSmoothing"] = self.smoothingCheckbox.IsChecked()
 		if _ONNX_AVAILABLE:
 			settings["useLstm"] = self.lstmCheckbox.IsChecked()
-			settings["useExperimentalBundledNeural"] = (
-				self.experimentalNeuralCheckbox.IsChecked()
-			)
+			settings["useExperimentalBundledNeural"] = self.experimentalNeuralCheckbox.IsChecked()
 		settings["disableInTerminals"] = self.terminalCheckbox.IsChecked()
 		settings["appListMode"] = (
 			APP_LIST_ONLY_ALLOWED
@@ -1427,7 +1437,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			_ONNX_AVAILABLE
 			and getattr(self, "_enabled", False)
 			and getattr(self, "_use_lstm", False)
-			and getattr(self, "_use_experimental_bundled_neural", False)
+			and getattr(self, "_use_experimental_bundled_neural", False),
 		)
 
 	def _schedule_lstm_init(self):
@@ -1456,7 +1466,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			addon_dir = os.path.dirname(os.path.dirname(__file__))
 			model_path = os.path.join(addon_dir, "data", "wordpredictor_slm_v2.onnx")
 			vocab_path = os.path.join(
-				addon_dir, "data", "wordpredictor_slm_v2_vocab.json"
+				addon_dir,
+				"data",
+				"wordpredictor_slm_v2_vocab.json",
 			)
 			dll_dir = os.path.join(addon_dir, "lib")
 			if os.path.exists(model_path) and os.path.exists(vocab_path):
@@ -1672,7 +1684,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			obj
 			and self._enabled
 			and not self._should_disable(obj)
-			and self._is_edit_field(obj, include_focus=False)
+			and self._is_edit_field(obj, include_focus=False),
 		)
 
 	def event_gainFocus(self, obj, nextHandler):
@@ -2216,7 +2228,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		for key in keys:
 			keyboardHandler.KeyboardInputGesture.fromName(key).send()
 
-	def _learn_from_word(self, word, count_personal=True, append_context=True, context_buffer=None, train_model=True):
+	def _learn_from_word(
+		self,
+		word,
+		count_personal=True,
+		append_context=True,
+		context_buffer=None,
+		train_model=True,
+	):
 		"""Record a completed word in context and, if enabled, learning.
 
 		Context must update even when learning is off; otherwise every
@@ -2373,7 +2392,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return False
 		self._pending_word = ""
 		self._pending_ending_char = None
-		context = self._word_buffer[:-1] if self._word_buffer and self._word_buffer[-1] == pending.lower() else self._word_buffer
+		context = (
+			self._word_buffer[:-1]
+			if self._word_buffer and self._word_buffer[-1] == pending.lower()
+			else self._word_buffer
+		)
 		self._learn_from_word(pending, append_context=False, context_buffer=context)
 		return True
 
@@ -2495,7 +2518,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			count, _top = self._model.personal_word_summary()
 			ui.message(
 				f"Press NVDA Alt C again within 10 seconds to clear "
-				f"{count} learned personal words. Built-in dictionary stays."
+				f"{count} learned personal words. Built-in dictionary stays.",
 			)
 			return
 		self._clear_personal_armed_until = 0
@@ -2534,7 +2557,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._clear_all_armed_until = now + 10
 			ui.message(
 				"Press the clear all learned data command again within "
-				"10 seconds to confirm. Built-in dictionary stays."
+				"10 seconds to confirm. Built-in dictionary stays.",
 			)
 			return
 		self._clear_all_armed_until = 0
@@ -3040,7 +3063,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 		if getattr(self, "_prediction_space_pending", False):
 			self._prediction_space_pending = False
-			if ch in {".", ",", "!", "?", ";", ":", "%", ")", "]", "}", '"', "”", "’"} and self._can_predict(obj):
+			if ch in {".", ",", "!", "?", ";", ":", "%", ")", "]", "}", '"', "”", "’"} and self._can_predict(
+				obj,
+			):
 				# Text is word + space + punctuation. Delay cleanup;
 				# another real character cancels it, leaving the
 				# space rather than deleting newer text.

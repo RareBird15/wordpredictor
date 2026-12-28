@@ -50,7 +50,7 @@ def install_nvda_stubs():
 	script_handler.script = lambda **kwargs: lambda func: func
 	script_handler.executed = []
 	script_handler.executeScript = lambda script, gesture: script_handler.executed.append(
-		(script, gesture)
+		(script, gesture),
 	)
 
 	tones = cast(Any, types.ModuleType("tones"))
@@ -635,8 +635,8 @@ class FastTypingTests(unittest.TestCase):
 		callbacks = []
 		real_call_later = word_predictor.wx.CallLater
 		win_user = types.ModuleType("winUser")
-		win_user.VK_CONTROL = 17
-		win_user.getAsyncKeyState = lambda key: 0
+		setattr(win_user, "VK_CONTROL", 17)
+		setattr(win_user, "getAsyncKeyState", lambda key: 0)
 		sys.modules["winUser"] = win_user
 		word_predictor.wx.CallLater = lambda delay, func: callbacks.append(func)
 		try:
