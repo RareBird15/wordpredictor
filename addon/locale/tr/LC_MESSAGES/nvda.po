@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: nvdaaddons\n"
 "Report-Msgid-Bugs-To: 'nvda-translations@groups.io'\n"
 "POT-Creation-Date: 2026-12-21 05:10+0000\n"
-"PO-Revision-Date: 2026-12-21 05:13\n"
+"PO-Revision-Date: 2026-12-27 10:36\n"
 "Last-Translator: \n"
 "Language-Team: Turkish\n"
 "Language: tr_TR\n"
@@ -30,5 +30,5 @@ msgstr "Yazdıklarınızı izler ve Kneser-Ney yumuşatma yöntemiyle n-gram ana
 
 #: buildVars.py:37
 msgid "Concise announcements cover whole-word predictions, Tab can accept the first whole-word prediction, all-caps acronyms keep their capitals, a single prediction is spoken without a number, and predictions jump ahead of queued typing echo."
-msgstr ""
+msgstr "Kısa duyurular, tam kelime tahminlerini kapsar, Sekme tuşu ilk tam kelime tahminini kabul edebilir, büyük harfle yazılmış kısaltmalar büyük harflerini korur, tek bir tahmin sayı olmadan sesli olarak söylenir ve tahminler, sıraya alınmış yazma yankısının önüne geçer."
 

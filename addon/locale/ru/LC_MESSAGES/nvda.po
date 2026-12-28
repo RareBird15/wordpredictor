@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: nvdaaddons\n"
 "Report-Msgid-Bugs-To: 'nvda-translations@groups.io'\n"
 "POT-Creation-Date: 2026-12-21 05:10+0000\n"
-"PO-Revision-Date: 2026-12-21 05:13\n"
+"PO-Revision-Date: 2026-12-28 04:18\n"
 "Last-Translator: \n"
 "Language-Team: Russian\n"
 "Language: ru_RU\n"
@@ -30,5 +30,5 @@ msgstr "Отслеживает ваш ввод и предсказывает с�
 
 #: buildVars.py:37
 msgid "Concise announcements cover whole-word predictions, Tab can accept the first whole-word prediction, all-caps acronyms keep their capitals, a single prediction is spoken without a number, and predictions jump ahead of queued typing echo."
-msgstr ""
+msgstr "Краткие объявления охватывают предсказания целых слов, Tab может принять первое предсказание целого слова, аббревиатуры, написанные заглавными буквами, сохраняют свои заглавные буквы, одно предсказание произносится без номера, а предсказания опережают эхо ввода в очереди."
 

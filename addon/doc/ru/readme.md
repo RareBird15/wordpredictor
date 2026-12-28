@@ -15,24 +15,24 @@
 ## Возможности
 
 - **Упреждающее предсказание:** После завершения слова (нажатие пробела или знака препинания) NVDA озвучивает до 5 предсказанных следующих слов.
-- **Partial-word prediction:** Suggestions refine on every character as you type. Press NVDA+Alt+O to hear them on demand, or turn on automatic partial-word announcements in Settings. Automatic partial announcements use the same number-of-predictions setting as next-word and on-demand predictions.
-- **Speech with or without a beep:** The beep and spoken predictions are separate settings, so predictions can be spoken without a beep.
-- **Prediction pitch:** Predictions can be spoken at a higher or lower pitch than normal NVDA speech. Set the pitch change from -50 to 100 in Settings; 0 keeps normal pitch. Some synthesizers ignore pitch changes.
-- **Concise partial announcements:** Automatic partial suggestions can omit the word “Suggestions” so the first useful word is spoken before typing echo interrupts it. Labeled announcements remain the default.
-- **Optional Tab acceptance:** Tab can accept the first partial-word prediction, Lightkey-style, only if enabled in Settings. It is off by default because Tab normally moves out of edit boxes. Escape dismisses predictions so the next Tab moves focus normally. Space is never used for acceptance.
-- **Partial announcement delay:** Spoken partial-word suggestions wait 150 milliseconds by default after typing. The delay can be set from 0 to 1000 milliseconds in Settings; shorter feels faster, longer reduces chatter.
-- **Keyboard selection:** Press NVDA+Control+1 through NVDA+Control+0 to accept a prediction. The word is typed automatically, followed by a space. If you then type punctuation, that space is removed so the punctuation sits directly after the word.
-- **Optional number-key selection:** After predictions are announced, plain number keys 1 through 0 can accept them for a few seconds. This is off by default because it can capture a digit you meant to type; Escape cancels, typing letters cancels, and numbers type normally after the window ends.
-- **One-handed acceptance option:** “Accept the first prediction” has no default key. Assign a key that is safe in your applications through NVDA Input Gestures. WordPredictor does not take over Space, because Space must still type a space. Tab acceptance is available only as an opt-in setting for partial-word predictions; Escape dismisses predictions so the next Tab moves focus normally.
-- **Learns from your writing:** The n-gram model updates in real time as you type, learning your vocabulary and word patterns. Personal words get a ranking boost, capitalization such as WordPredictor is preserved, and learning saves periodically as well as on exit.
+- **Предсказание частей слов:** Предсказания уточняются для каждого символа по мере ввода. Нажмите NVDA+Alt+O, чтобы услышать их по требованию, или включите автоматическое озвучивание частей слов в настройках. Автоматическое озвучивание частей слов использует тот же параметр количества предсказаний, что и предсказания следующего слова и предсказания по требованию.
+- **Речь со звуковым сигналом или без него:** Звуковой сигнал и голосовые подсказки - это отдельные настройки, поэтому подсказки можно произносить вслух без звукового сигнала.
+- **Высота подсказок:** Предсказания могут произноситься с более высокой или более низкой высотой, чем обычная речь NVDA. В настройках установите изменение высоты от -50 до 100; значение 0 сохраняет обычную высоту. Некоторые синтезаторы игнорируют изменения высоты.
+- **Краткие, фрагментарные объявления:** Автоматические частичные подсказки могут пропускать слово “Подсказки”, так что первое полезное слово произносится до того, как ввод команды echo прервет подсказку. Подсказки с метками остаются вариантом по умолчанию.
+- **Дополнительное разрешение на использование Tab:** Клавиша Tab может принимать первое частичное предсказание слова (как при использовании Lightkey) только в том случае, если эта функция включена в настройках. По умолчанию она отключена, поскольку клавиша Tab обычно выходит за пределы полей ввода. Клавиша Escape отклоняет предсказания, поэтому следующая клавиша Tab перемещает фокус обычным образом. Клавиша Пробел никогда не используется для подтверждения.
+- **Задержка при объявлении частей:** По умолчанию, после ввода текста, голосовые подсказки, воспроизводящие части слов, выжидают 150 миллисекунд. Задержку можно установить в диапазоне от 0 до 1000 миллисекунд в настройках; более короткая задержка ощущается быстрее, более длинная уменьшает шум в чате.
+- **Выбор с клавиатуры:** Нажмите NVDA+Control+1 или NVDA+Control+0, чтобы принять предсказание. Слово будет набрано автоматически, после чего следует пробел. Если вы затем наберете знак препинания, этот пробел будет удалён, и знак препинания расположится непосредственно после слова.
+- **Дополнительный выбор с помощью цифровых клавиш:** После объявления предсказаний обычные цифровые клавиши от 1 до 0 могут принимать их в течение нескольких секунд. По умолчанию эта функция отключена, поскольку она может перехватить цифру, которую вы хотели ввести; клавиша Escape отменяет ввод, ввод букв отменяет ввод, а цифры вводятся обычным способом после окончания окна.
+- **Возможность принятия решения одной рукой:** Функция “Принять первое предсказание” не имеет клавиши по умолчанию. Назначьте клавишу, безопасную для ваших приложений, с помощью жестов ввода NVDA. WordPredictor не заменяет пробел, поскольку для ввода пробела всё равно потребуется ввести пробел. Принятие клавиши Tab доступно только в качестве дополнительной настройки для предсказаний частей слова; клавиша Escape отклоняет предсказания, поэтому при следующем нажатии Tab фокус перемещается нормально.
+- **Учится на ваших текстах:** Модель n-грамм обновляется в режиме реального времени по мере ввода текста, изучая ваш словарный запас и закономерности слов. Личные слова получают преимущество в ранжировании, сохраняется правильное написание заглавных букв, например, в WordPredictor, а результаты обучения сохраняются периодически, а также при выходе.
 - **Постоянное обучение:** Полученные данные сохраняются в пользовательском файле конфигурации NVDA и накапливаются при перезапусках.
 - **Предварительное обучение:** Поставляется с n-граммными данными, обученными на опубликованных текстах и распространённых английских словосочетаниях, включая сокращения.
 - **Включение/выключение:** Нажмите NVDA+Alt+P, чтобы включить или выключить предсказание.
 - **Панель настроек:** Настройте количество предсказаний, звуковой сигнал и обучение в диалоге настроек NVDA.
 - **Переназначаемые клавиши:** Все сочетания клавиш отображаются в "Предсказатель Слов" в диалоге жестов ввода NVDA.
-- **Works in editable fields:** As a global plugin, prediction works in editable text fields, including some document, combobox, Electron, WebView, and contenteditable editors that expose an editable state. It does not predict in read-only or password fields.
+- **Работает в полях редактирования:** Как глобальный плагин, функция прогнозирования работает в редактируемых текстовых полях, включая некоторые редакторы документов, комбинированных списков, Electron, WebView и ContentEditable, которые предоставляют редактируемое состояние. Она не предсказывает данные в полях только для чтения или полях для ввода пароля.
 - **Учитывает особенности терминала:** Автоматически отключает функцию подсказок в терминальных приложениях (Windows Terminal, PowerShell, CMD, WSL, PuTTY и более 25 других). Можно отключить в настройках.
-- **Application lists:** Work in all applications except an excluded list, or only in an allowed list. Enter names separated by commas; `winword`, `winword.exe`, and a full path all work. Settings buttons and unassigned Input Gestures commands can add the current or last used application without guessing its internal name. For a browser, allowing or excluding the browser covers every site in that browser.
+- **Списки приложений:** Работает во всех приложениях, кроме списка исключений, или только в списке разрешённых. Вводите имена, разделённые запятыми; `winword`, `winword.exe` и полный путь — всё работает. Кнопки настроек и команды ввода жестов без назначения позволяют добавить текущее или последнее использованное приложение, не угадывая его внутреннее имя. Для браузера разрешение или исключение браузера распространяется на все сайты в этом браузере.
 - **Вставка с учётом пунктуации:** Если вы принимаете предсказание после точки, вопросительного знака или восклицательного знака, автоматически добавляется пробел и первая буква пишется с заглавной буквы. После запятой, точки с запятой или двоеточия добавляется пробел без написания заглавной буквы.
 
 ## Назначение Клавиш
@@ -43,10 +43,10 @@
 | NVDA+Alt+P | Включение/выключение прогнозирования слов |
 | NVDA+Alt+O | Запросить прогнозы по требованию (частичные или полные) |
 | NVDA+Alt+L | Сохранить обучающие материалы на диск вручную |
-| Unassigned | Accept the first prediction; assign a one-handed key in Input Gestures |
-| Unassigned | Add the current application to the allowed or excluded list |
-| Unassigned | Report Word Predictor focus information for troubleshooting |
-| Unassigned | Report Word Predictor personal learning summary |
+| Не назначена | Принять первое предсказание; назначить клавишу для управления одной рукой в жестах ввода |
+| Не назначена | Добавить текущее приложение в список разрешенных или исключённых приложений |
+| Не назначена | Сообщить о проблеме с функцией прогнозирования слов |
+| Не назначена | Объявление о личном обучении с помощью предсказателя слов |
 
 Все сочетания клавиш можно переназначить в диалоге жестов ввода NVDA в категории "Предсказатель Слов".
 
@@ -59,10 +59,10 @@
 ## Использование
 
 1. Начните вводить текст в любом текстовом поле.
-2. When you press space after a word, you will hear up to 5 predictions, with a beep first only if that setting is on.
+2. При нажатии пробела после слова вы услышите до 5 вариантов предсказаний, причём звуковой сигнал прозвучит первым только в том случае, если эта функция включена.
 3. Нажмите NVDA+Control+1 для принятия первого предсказания, NVDA+Control+2 - для второго и так далее.
 4. Предсказанное слово вводится автоматически с пробелом в конце.
-5. For partial-word prediction, type part of a word and press NVDA+Alt+O, or enable automatic partial-word announcements so suggestions refine aloud as you type.
+5. Для предсказания частей слов введите часть слова и нажмите NVDA+Alt+O, или включите автоматическое озвучивание частей слов, чтобы подсказки уточнялись вслух по мере ввода.
 6. Нажмите NVDA+Alt+P, чтобы включить или выключить функцию прогнозирования.
 7. Настройте параметры в меню NVDA > Настройки > Предсказатель слов.
 

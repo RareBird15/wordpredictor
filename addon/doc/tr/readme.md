@@ -15,24 +15,24 @@ Bu eklenti, NVDA'nın kendi içinde çalışarak bu sorunları çözer. Harici T
 ## Özellikler
 
 - **Proaktif tahmin:** Bir kelimeyi tamamladıktan sonra (boşluğa veya noktalama işaretine basın), NVDA tahmin edilen sonraki 5 kelimeye kadar duyuru yapar.
-- **Partial-word prediction:** Suggestions refine on every character as you type. Press NVDA+Alt+O to hear them on demand, or turn on automatic partial-word announcements in Settings. Automatic partial announcements use the same number-of-predictions setting as next-word and on-demand predictions.
-- **Speech with or without a beep:** The beep and spoken predictions are separate settings, so predictions can be spoken without a beep.
-- **Prediction pitch:** Predictions can be spoken at a higher or lower pitch than normal NVDA speech. Set the pitch change from -50 to 100 in Settings; 0 keeps normal pitch. Some synthesizers ignore pitch changes.
-- **Concise partial announcements:** Automatic partial suggestions can omit the word “Suggestions” so the first useful word is spoken before typing echo interrupts it. Labeled announcements remain the default.
-- **Optional Tab acceptance:** Tab can accept the first partial-word prediction, Lightkey-style, only if enabled in Settings. It is off by default because Tab normally moves out of edit boxes. Escape dismisses predictions so the next Tab moves focus normally. Space is never used for acceptance.
-- **Partial announcement delay:** Spoken partial-word suggestions wait 150 milliseconds by default after typing. The delay can be set from 0 to 1000 milliseconds in Settings; shorter feels faster, longer reduces chatter.
-- **Keyboard selection:** Press NVDA+Control+1 through NVDA+Control+0 to accept a prediction. The word is typed automatically, followed by a space. If you then type punctuation, that space is removed so the punctuation sits directly after the word.
-- **Optional number-key selection:** After predictions are announced, plain number keys 1 through 0 can accept them for a few seconds. This is off by default because it can capture a digit you meant to type; Escape cancels, typing letters cancels, and numbers type normally after the window ends.
-- **One-handed acceptance option:** “Accept the first prediction” has no default key. Assign a key that is safe in your applications through NVDA Input Gestures. WordPredictor does not take over Space, because Space must still type a space. Tab acceptance is available only as an opt-in setting for partial-word predictions; Escape dismisses predictions so the next Tab moves focus normally.
-- **Learns from your writing:** The n-gram model updates in real time as you type, learning your vocabulary and word patterns. Personal words get a ranking boost, capitalization such as WordPredictor is preserved, and learning saves periodically as well as on exit.
+- **Kısmi kelime tahmini:** Yazdıkça her karakterde öneriler iyileştirilir. İsteğe bağlı olarak duymak için NVDA+Alt+O tuşlarına basın veya Ayarlar'da otomatik kısmi kelime duyurularını açın. Otomatik kısmi duyurular, sonraki kelime ve isteğe bağlı tahminlerle aynı tahmin sayısı ayarını kullanır.
+- Bipli veya bipsiz konuşma: Bip ve konuşma tahminleri ayrı ayarlardır, bu yüzden tahminler bip sesi olmadan da söylenebilir.
+- **Tahmin perdesi:** Tahminler, normal NVDA konuşmasından daha yüksek veya daha düşük bir perdede söylenebilir. Ayarlarda perde değişikliğini -50 ile 100 arasında ayarlayın; 0 normal perdeyi korur. Bazı sentezleyiciler perde değişikliklerini dikkate almaz.
+- **Özlü kısmi duyurular:** Otomatik kısmi öneriler, "Öneriler" kelimesini atlayabilir, böylece yazma yankısı kesintiye uğramadan önce ilk yararlı kelime söylenir. Etiketli duyurular varsayılan olarak kalır.
+- **İsteğe Bağlı Sekme Kabulü:** Sekme tuşu, yalnızca Ayarlar'da etkinleştirilmişse, Lightkey tarzında ilk kısmi kelime tahminini kabul edebilir. Varsayılan olarak kapalıdır çünkü Sekme tuşu normalde düzenleme kutularının dışına çıkar. Escape tuşu tahminleri reddeder, böylece bir sonraki Sekme tuşu odağı normal şekilde taşır. Boşluk tuşu asla kabul için kullanılmaz.
+- **Kısmi kelime önerisi gecikmesi:** Varsayılan olarak, yazdıktan sonra kısmi kelime önerileri 150 milisaniye bekler. Gecikme süresi Ayarlar'da 0 ile 1000 milisaniye arasında ayarlanabilir; daha kısa süre daha hızlı hissettirir, daha uzun süre ise gereksiz konuşmayı azaltır.
+- **Klavye seçimi:** Tahmini kabul etmek için NVDA+Control+1 ile NVDA+Control+0 tuşlarına basın. Kelime otomatik olarak yazılır ve ardından bir boşluk bırakılır. Ardından noktalama işareti yazarsanız, bu boşluk kaldırılır ve noktalama işareti kelimenin hemen ardından gelir.
+- **İsteğe bağlı sayı tuşu seçimi:** Tahminler açıklandıktan sonra, 1'den 0'a kadar olan düz sayı tuşları birkaç saniye boyunca bu tahminleri kabul edebilir. Bu özellik varsayılan olarak kapalıdır çünkü yanlışlıkla yazmak istediğiniz bir rakamı yakalayabilir; Escape tuşu iptal eder, harf yazmak iptal eder ve pencere kapandıktan sonra sayılar normal şekilde yazılır.
+- **Tek elle kabul seçeneği:** “İlk tahmini kabul et” seçeneğinin varsayılan bir tuşu yoktur. NVDA Giriş Hareketleri aracılığıyla uygulamalarınızda güvenli bir tuş atayın. WordPredictor, Boşluk tuşunun yerini almaz, çünkü Boşluk tuşu yine de bir boşluk yazmalıdır. Sekme tuşuyla kabul, yalnızca kısmi kelime tahminleri için isteğe bağlı bir ayar olarak mevcuttur; Escape tuşu tahminleri reddeder, böylece bir sonraki Sekme tuşu odağı normal şekilde hareket ettirir.
+- **Yazılarınızdan öğrenir:** N-gram modeli, siz yazarken gerçek zamanlı olarak güncellenir, kelime dağarcığınızı ve kelime kalıplarınızı öğrenir. Kişisel kelimeler sıralamada yükselir, Kelime Tahmincisi gibi büyük harf kullanımı korunur ve öğrenilenler periyodik olarak ve programdan çıkışta kaydedilir.
 - **Kalıcı öğrenme:** Öğrenilen veriler NVDA kullanıcı yapılandırmanıza kaydedilir ve yeniden başlatmalarda birikir.
 - **Ön eğitimli:** Yayınlanmış yazılar ve kısaltmalar da dahil olmak üzere yaygın İngilizce kelime çiftleri üzerine eğitilmiş n-gram verileriyle birlikte gönderilir.
 - **Açma/kapatma:** Tahmini açmak veya kapatmak için NVDA+Alt+P tuşlarına basın.
 - **Ayarlar paneli:** NVDA'nın Ayarlar iletişim kutusundan tahmin sayısını, bip sesini ve öğrenmeyi yapılandırın.
 - **Yeniden eşlenebilir tuşlar:** Tüm kısayollar, NVDA'nın Giriş Hareketleri iletişim kutusundaki "Word Predictor" altında görünür.
-- **Works in editable fields:** As a global plugin, prediction works in editable text fields, including some document, combobox, Electron, WebView, and contenteditable editors that expose an editable state. It does not predict in read-only or password fields.
+- **Düzenlenebilir alanlarda çalışır:** Küresel bir eklenti olarak, tahmin özelliği, düzenlenebilir durumu gösteren bazı belge, açılır kutu, Electron, WebView ve içerik düzenlenebilir düzenleyiciler de dahil olmak üzere düzenlenebilir metin alanlarında çalışır. Salt okunur veya parola alanlarında tahmin yapmaz.
 - **Terminal uyumlu:** Terminal uygulamalarındaki (Windows Terminal, PowerShell, CMD, WSL, PuTTY ve 25'ten fazla diğer) tahminleri otomatik olarak devre dışı bırakır. Ayarlardan kapatılabilir.
-- **Application lists:** Work in all applications except an excluded list, or only in an allowed list. Enter names separated by commas; `winword`, `winword.exe`, and a full path all work. Settings buttons and unassigned Input Gestures commands can add the current or last used application without guessing its internal name. For a browser, allowing or excluding the browser covers every site in that browser.
+- **Application lists:** Work in all applications except an excluded list, or only in an allowed list. Enter names separated by commas; `winword`, `winword.exe`, and a full path all work. Settings buttons and unassigned Input Gestures commands can add the current or last used Uygulamanın dahili adını tahmin etmeden erişime izin vermek. Bir tarayıcı için, tarayıcıya izin vermek veya hariç tutmak, o tarayıcıdaki her siteyi kapsar.
 - **Noktalama işaretlerine duyarlı ekleme:** Bir nokta, soru işareti veya ünlem işaretinden sonra bir tahmini kabul ettiğinizde, otomatik olarak önüne bir boşluk eklenir ve ilk harf büyük harfle yazılır. Virgül, noktalı virgül veya iki nokta üst üsteden sonra büyük harf olmadan bir boşluk eklenir.
 
 ## Tuş Bağlamaları
@@ -43,10 +43,10 @@ Bu eklenti, NVDA'nın kendi içinde çalışarak bu sorunları çözer. Harici T
 | NVDA+Alt+P | Kelime tahminini aç/kapat |
 | NVDA+Alt+O | Talep üzerine tahminler isteyin (kısmi veya tam) |
 | NVDA+Alt+L | Öğrenmeyi manuel olarak diske kaydedin |
-| Unassigned | Accept the first prediction; assign a one-handed key in Input Gestures |
-| Unassigned | Add the current application to the allowed or excluded list |
-| Unassigned | Report Word Predictor focus information for troubleshooting |
-| Unassigned | Report Word Predictor personal learning summary |
+| Atanmamış | İlk tahmini kabul eder; Girdi Hareketleri iletişim kutusunda tek elle kullanılan bir tuş atayın |
+| Atanmamış | Mevcut başvuruyu izin verilen veya hariç tutulanlar listesine ekler |
+| Atanmamış | Sorun giderme için Kelime Tahmincisi odak bilgilerini bildirir |
+| Atanmamış | Kelime Tahmincisi kişisel öğrenme özetini bildirir |
 
 Tüm tuş atamaları, NVDA'nın Girdi Hareketleri iletişim kutusunda "Kelime Tahmincisi" kategorisi altında yeniden eşlenebilir.
 
@@ -59,10 +59,10 @@ Tüm tuş atamaları, NVDA'nın Girdi Hareketleri iletişim kutusunda "Kelime Ta
 ## Kullanım
 
 1. Herhangi bir metin alanına yazmaya başlayın.
-2. When you press space after a word, you will hear up to 5 predictions, with a beep first only if that setting is on.
+2. Bir kelimeden sonra Aralık çubuğuna bastığınızda, en fazla 5 tahmin duyacaksınız; bu ayar açıksa önce bir bip sesi duyacaksınız.
 3. İlk tahmini kabul etmek için NVDA+Kontrol+1 tuşlarına, ikinci tahmin için NVDA+Kontrol+2 tuşlarına vb. basın.
 4. Tahmin edilen kelime, sonunda bir boşluk bırakılarak otomatik olarak yazılır.
-5. For partial-word prediction, type part of a word and press NVDA+Alt+O, or enable automatic partial-word announcements so suggestions refine aloud as you type.
+5. Kelimenin bir kısmını tahmin etmek için, kelimenin bir bölümünü yazın ve NVDA+Alt+O tuşlarına basın veya otomatik kelime kısmı duyurularını etkinleştirin, böylece siz yazarken öneriler sesli olarak iyileştirilir.
 6. Tahmini açmak veya kapatmak için NVDA+Alt+P tuşlarına basın.
 7. Ayarları NVDA Menüsü > Ayarlar > Kelime Tahmincisi dalı altından yapılandırın.
 
