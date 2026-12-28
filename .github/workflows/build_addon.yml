@@ -10,6 +10,11 @@ on:
     branches: [ main, master ]
 
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to upload built assets to (optional)"
+        required: false
+        type: string
 
 jobs:
   build:
@@ -77,3 +82,21 @@ jobs:
         body_path: changelog.md
         fail_on_unmatched_files: true
         prerelease: ${{ contains(github.ref, '-') }}
+
+  upload_existing_release:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+    needs: ["build"]
+    permissions:
+      contents: write
+    steps:
+    - name: download all artifacts
+      uses: actions/download-artifact@v8
+      with:
+        path: .
+        merge-multiple: true
+    - name: Upload assets to existing release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.release_tag }}
+      run: gh release upload "$RELEASE_TAG" *.nvda-addon *.pot --clobber --repo "$GITHUB_REPOSITORY"
