@@ -24,10 +24,13 @@
 # replacing it, and fixed a padding bug.
 
 import json
+import logging
 import math
 import os
+import re
 import threading
 import time
+from collections import deque
 from typing import ClassVar
 
 import api
@@ -43,6 +46,8 @@ import tones
 from speech.commands import PitchCommand
 import ui
 import wx
+
+log = logging.getLogger(__name__)
 
 # Try to import the ONNX LSTM predictor
 try:
@@ -73,6 +78,36 @@ except Exception:
 # original behavior. Data format is backward compatible:
 # {"bigrams": {...}, "trigrams": {...}}
 # All derived statistics are computed at load time from the raw counts.
+
+
+# Words longer than this are almost certainly several words learned as one
+# because space characters never reached the add-on (seen in QuickMail HTML
+# compose, Dec 2026). Refuse to learn or predict them. Test-build hypothesis:
+# unconfirmed until the reporter checks plain-text compose and Notepad.
+MAX_LEARNED_WORD_LENGTH = 25
+
+# A personal word must be finished this many times before it can surface
+# as a suggestion or receive a personal boost. One-off typos (Tristen's
+# "markeddown", "tyiyping", Dec 2026) were learned once and then
+# outranked correct dictionary words, and accepting them learned them
+# again. Real vocabulary repeats; typos usually do not.
+MIN_PERSONAL_COUNT = 3
+
+
+_LEARNABLE_WORD_RE = re.compile(r"^[^\W\d_]+(?:['’][^\W\d_]+)*$", re.UNICODE)
+
+
+def _is_learnable_word(word):
+	"""True for a plain word, allowing internal apostrophes only.
+
+	Digits, underscores, and token punctuation make a token such as
+	``win11``, an email address, or a URL fragment rather than vocabulary.
+	"""
+	return (
+		isinstance(word, str)
+		and 0 < len(word) <= MAX_LEARNED_WORD_LENGTH
+		and bool(_LEARNABLE_WORD_RE.match(word))
+	)
 
 
 class KneserNeyModel:
@@ -106,20 +141,44 @@ class KneserNeyModel:
 		self._unigram_dirty = False
 		self._personal_counts = {}
 		self._personal_forms = {}
+		self._delta_bigrams = {}
+		self._delta_trigrams = {}
+		self._removed_words = set()
+		self._reset_learning = False
 
 	def set_smoothing(self, enabled):
 		"""Toggle Kneser-Ney smoothing on or off."""
 		self._use_smoothing = enabled
 
 	def load(self, bigrams, trigrams, personal_words=None):
-		"""Load raw n-gram counts and compute derived statistics."""
-		self._bigrams = bigrams if bigrams else {}
-		self._trigrams = trigrams if trigrams else {}
+		"""Load raw n-gram counts and compute derived statistics.
+
+		Overlong entries are dropped: they are contaminated data from
+		phrases learned as one mashed word, and must stop being predicted.
+		"""
+		self._bigrams = {
+			prev: {word: count for word, count in nexts.items() if _is_learnable_word(word)}
+			for prev, nexts in (bigrams or {}).items()
+			if _is_learnable_word(prev) and isinstance(nexts, dict)
+		}
+		self._bigrams = {prev: nexts for prev, nexts in self._bigrams.items() if nexts}
+		self._trigrams = {
+			key: {word: count for word, count in nexts.items() if _is_learnable_word(word)}
+			for key, nexts in (trigrams or {}).items()
+			if isinstance(key, str)
+			and all(_is_learnable_word(part) for part in key.split(" "))
+			and isinstance(nexts, dict)
+		}
+		self._trigrams = {key: nexts for key, nexts in self._trigrams.items() if nexts}
 		self._personal_counts = {}
 		self._personal_forms = {}
+		self._delta_bigrams = {}
+		self._delta_trigrams = {}
+		self._removed_words = set()
+		self._reset_learning = False
 		if isinstance(personal_words, dict):
 			for word, data in personal_words.items():
-				if not isinstance(word, str) or not isinstance(data, dict):
+				if not _is_learnable_word(word) or not isinstance(data, dict):
 					continue
 				try:
 					count = int(data.get("count", 0))
@@ -132,7 +191,7 @@ class KneserNeyModel:
 					self._personal_forms[word.lower()] = {
 						str(form): int(form_count)
 						for form, form_count in forms.items()
-						if isinstance(form, str) and isinstance(form_count, int) and form_count > 0
+						if _is_learnable_word(form) and isinstance(form_count, int) and form_count > 0
 					}
 		self._compute_statistics()
 
@@ -171,13 +230,15 @@ class KneserNeyModel:
 		)
 		self._unigram_dirty = False
 
-	def learn(self, word, word_buffer, form=None):
+	def learn(self, word, word_buffer, form=None, count_personal=True):
 		"""Update n-gram and personal-vocabulary counts with a new word."""
-		if not word:
+		if not _is_learnable_word(word):
 			return
 		word = word.lower()
-		self._personal_counts[word] = self._personal_counts.get(word, 0) + 1
-		if form:
+		self._removed_words.discard(word)
+		if count_personal:
+			self._personal_counts[word] = self._personal_counts.get(word, 0) + 1
+		if form and count_personal:
 			forms = self._personal_forms.setdefault(word, {})
 			forms[form] = forms.get(form, 0) + 1
 
@@ -197,6 +258,8 @@ class KneserNeyModel:
 				self._unigram_dirty = True
 			self._bigrams[prev][word] += 1
 			self._bigram_context_counts[prev] = self._bigram_context_counts.get(prev, 0) + 1
+			delta_nexts = self._delta_bigrams.setdefault(prev, {})
+			delta_nexts[word] = delta_nexts.get(word, 0) + 1
 
 		# Update trigram: (word_buffer[-2], word_buffer[-1]) -> word
 		if len(word_buffer) >= 2:
@@ -209,6 +272,8 @@ class KneserNeyModel:
 				self._trigram_context_types[key] = self._trigram_context_types.get(key, 0) + 1
 			self._trigrams[key][word] += 1
 			self._trigram_context_counts[key] = self._trigram_context_counts.get(key, 0) + 1
+			delta_nexts = self._delta_trigrams.setdefault(key, {})
+			delta_nexts[word] = delta_nexts.get(word, 0) + 1
 
 	def _display_form(self, word):
 		forms = self._personal_forms.get(word.lower(), {})
@@ -218,11 +283,126 @@ class KneserNeyModel:
 
 	def _personal_boost(self, word, scale):
 		count = self._personal_counts.get(word.lower(), 0)
-		return scale * math.log1p(count) if count else 0.0
+		if count < MIN_PERSONAL_COUNT:
+			return 0.0
+		return scale * math.log1p(count)
+
+	def _is_unproven_personal(self, word):
+		"""True for words typed 1-2 times: not yet trusted as vocabulary.
+
+		Such words are withheld from suggestions even if learned n-gram
+		data contains them, because that data may itself be the typo.
+		Words never typed (count 0, pure dictionary) are unaffected.
+		"""
+		count = self._personal_counts.get(word.lower(), 0)
+		return 0 < count < MIN_PERSONAL_COUNT
 
 	def personal_word_summary(self):
 		top = sorted(self._personal_counts.items(), key=lambda item: item[1], reverse=True)[:5]
 		return len(self._personal_counts), [(self._display_form(word), count) for word, count in top]
+
+	def clear_personal(self):
+		"""Forget all personal vocabulary. Returns how many words cleared.
+
+		Built-in dictionary and n-gram context stay; only words learned
+		from this user's typing are removed. For cleaning up after a
+		bug polluted learning (e.g. mashed words, learned typos).
+		"""
+		cleared = len(self._personal_counts)
+		self._personal_counts = {}
+		self._personal_forms = {}
+		return cleared
+
+	def forget_word(self, word):
+		"""Forget one word from personal and learned n-gram data.
+
+		A tombstone is kept in the delta file so occurrences in an older
+		full learned file stay removed after restart. Typing the word
+		again removes the tombstone and starts learning it afresh.
+		Returns True if anything was present.
+		"""
+		if not _is_learnable_word(word):
+			return False
+		word = word.lower()
+		existed = word in self._personal_counts or word in self._personal_forms
+		self._personal_counts.pop(word, None)
+		self._personal_forms.pop(word, None)
+		for mapping in (self._bigrams, self._delta_bigrams):
+			if mapping.pop(word, None) is not None:
+				existed = True
+			for prev in list(mapping):
+				if mapping[prev].pop(word, None) is not None:
+					existed = True
+				if not mapping[prev]:
+					del mapping[prev]
+		for mapping in (self._trigrams, self._delta_trigrams):
+			for key in list(mapping):
+				if word in key.split(" "):
+					del mapping[key]
+					existed = True
+					continue
+				if mapping[key].pop(word, None) is not None:
+					existed = True
+				if not mapping[key]:
+					del mapping[key]
+		self._removed_words.add(word)
+		self._compute_statistics()
+		return existed
+
+	def mark_learning_reset(self):
+		"""Mark learned n-grams reset; plugin reloads bundled data."""
+		self._delta_bigrams = {}
+		self._delta_trigrams = {}
+		self._removed_words = set()
+		self._reset_learning = True
+
+	def apply_learning_delta(self, data):
+		"""Apply a saved delta overlay to the loaded base model."""
+		if not isinstance(data, dict):
+			return
+		self._reset_learning = bool(data.get("resetLearning", False))
+		removed = data.get("removedWords", [])
+		if isinstance(removed, list):
+			for word in removed:
+				if _is_learnable_word(word):
+					self.forget_word(word)
+		for source, target, delta in (
+			(data.get("bigrams", {}), self._bigrams, self._delta_bigrams),
+			(data.get("trigrams", {}), self._trigrams, self._delta_trigrams),
+		):
+			if not isinstance(source, dict):
+				continue
+			for context, nexts in source.items():
+				if not isinstance(context, str) or not isinstance(nexts, dict):
+					continue
+				if not all(_is_learnable_word(part) for part in context.split(" ")):
+					continue
+				for word, count in nexts.items():
+					if not _is_learnable_word(word) or word.lower() in self._removed_words:
+						continue
+					try:
+						count = int(count)
+					except (TypeError, ValueError):
+						continue
+					if count <= 0:
+						continue
+					word = word.lower()
+					target_nexts = target.setdefault(context.lower(), {})
+					target_nexts[word] = target_nexts.get(word, 0) + count
+					delta_nexts = delta.setdefault(context.lower(), {})
+					delta_nexts[word] = delta_nexts.get(word, 0) + count
+		self._compute_statistics()
+
+	def learning_delta_dict(self):
+		"""Small overlay containing only learning since the base file."""
+		return {
+			"format": "wordPredictorLearningDelta",
+			"version": 1,
+			"resetLearning": self._reset_learning,
+			"bigrams": {prev: dict(nexts) for prev, nexts in self._delta_bigrams.items()},
+			"trigrams": {key: dict(nexts) for key, nexts in self._delta_trigrams.items()},
+			"removedWords": sorted(self._removed_words),
+		}
 
 	def predict(self, word_buffer, max_predictions=5):
 		"""Get next-word predictions.
@@ -253,7 +433,7 @@ class KneserNeyModel:
 					key=lambda x: x[1],
 					reverse=True,
 				)
-				predictions = [p[0] for p in sorted_preds[:max_predictions]]
+				predictions = [p[0] for p in sorted_preds if not self._is_unproven_personal(p[0])][:max_predictions]
 
 		# Fall back to bigram if trigram didn't find enough
 		if len(predictions) < max_predictions and word_buffer:
@@ -264,13 +444,14 @@ class KneserNeyModel:
 					key=lambda x: x[1],
 					reverse=True,
 				)
-				bigram_preds = [p[0] for p in sorted_preds[:max_predictions]]
+				bigram_preds = [p[0] for p in sorted_preds if not self._is_unproven_personal(p[0])][:max_predictions]
 				for p in bigram_preds:
 					if p not in predictions:
 						predictions.append(p)
 						if len(predictions) >= max_predictions:
 							break
 
+		predictions = [w for w in predictions if not self._is_unproven_personal(w)]
 		return [self._display_form(word) for word in predictions[:max_predictions]]
 
 	def _predict_kn(self, word_buffer, max_predictions=5):
@@ -308,10 +489,11 @@ class KneserNeyModel:
 		# These provide backoff for words not seen in the current context
 		for word, _ in self._unigram_candidates[: max_predictions * 3]:
 			candidates.add(word)
-		for word, _ in sorted(self._personal_counts.items(), key=lambda item: item[1], reverse=True)[
+		for word, pcount in sorted(self._personal_counts.items(), key=lambda item: item[1], reverse=True)[
 			: max_predictions * 3
 		]:
-			candidates.add(word)
+			if pcount >= MIN_PERSONAL_COUNT:
+				candidates.add(word)
 
 		if not candidates:
 			return []
@@ -326,6 +508,7 @@ class KneserNeyModel:
 		]
 		scored.sort(key=lambda x: x[1], reverse=True)
 
+		scored = [(w, sc) for w, sc in scored if not self._is_unproven_personal(w)]
 		return [self._display_form(word) for word, _ in scored[:max_predictions]]
 
 	def _kn_probability(self, word, word_buffer):
@@ -444,11 +627,15 @@ class KneserNeyModel:
 					matching.append((word, count))
 
 		known = {word for word, _ in matching}
-		for word in self._personal_counts:
-			if word.startswith(partial_lower) and word not in known:
+		for word, pcount in self._personal_counts.items():
+			if pcount >= MIN_PERSONAL_COUNT and word.startswith(partial_lower) and word not in known:
 				matching.append((word, 0))
-		matching = [(word, count + self._personal_counts.get(word, 0) * 1000) for word, count in matching]
+		matching = [
+			(word, count + (self._personal_counts.get(word, 0) * 1000 if self._personal_counts.get(word, 0) >= MIN_PERSONAL_COUNT else 0))
+			for word, count in matching
+		]
 		matching.sort(key=lambda x: x[1], reverse=True)
+		matching = [(w, c) for w, c in matching if not self._is_unproven_personal(w)]
 		return [self._display_form(w) for w, _ in matching[:max_predictions]]
 
 	def _predict_partial_kn(self, partial, word_buffer, max_predictions=5):
@@ -485,8 +672,8 @@ class KneserNeyModel:
 				if word.startswith(partial_lower):
 					candidates.add(word)
 
-		for word in self._personal_counts:
-			if word.startswith(partial_lower):
+		for word, pcount in self._personal_counts.items():
+			if pcount >= MIN_PERSONAL_COUNT and word.startswith(partial_lower):
 				candidates.add(word)
 		if not candidates:
 			return []
@@ -503,6 +690,7 @@ class KneserNeyModel:
 		]
 		scored.sort(key=lambda x: x[1], reverse=True)
 
+		scored = [(w, sc) for w, sc in scored if not self._is_unproven_personal(w)]
 		return [self._display_form(word) for word, _ in scored[:max_predictions]]
 
 	def personal_dict(self):
@@ -515,7 +703,7 @@ class KneserNeyModel:
 		if not isinstance(personal_words, dict):
 			return
 		for word, data in personal_words.items():
-			if not isinstance(word, str) or not isinstance(data, dict):
+			if not _is_learnable_word(word) or not isinstance(data, dict):
 				continue
 			try:
 				count = int(data.get("count", 0))
@@ -527,7 +715,12 @@ class KneserNeyModel:
 			if isinstance(forms, dict):
 				existing = self._personal_forms.setdefault(word.lower(), {})
 				for form, form_count in forms.items():
-					if isinstance(form, str) and isinstance(form_count, int):
+					if (
+						_is_learnable_word(form)
+						and form.lower() == word.lower()
+						and isinstance(form_count, int)
+						and form_count > 0
+					):
 						existing[form] = max(existing.get(form, 0), form_count)
 
 	def to_dict(self):
@@ -589,6 +782,9 @@ DEFAULT_CONFIG = {
 	"disabledApps": "",
 	"useSmoothing": True,
 	"useLstm": False,
+	"useExperimentalBundledNeural": False,
+	"spaceAfterPrediction": True,
+	"capitalizeTypedI": True,
 }
 
 # Registering a config spec gives NVDA typed defaults and validation
@@ -612,6 +808,9 @@ CONFIG_SPEC = {
 	"disabledApps": "string(default='')",
 	"useSmoothing": "boolean(default=true)",
 	"useLstm": "boolean(default=false)",
+	"useExperimentalBundledNeural": "boolean(default=false)",
+	"spaceAfterPrediction": "boolean(default=true)",
+	"capitalizeTypedI": "boolean(default=true)",
 }
 
 APP_LIST_ALL_EXCEPT_EXCLUDED = "allExceptExcluded"
@@ -733,7 +932,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		# simply: this on, beep off.
 		self.announceAutomaticCheckbox = wx.CheckBox(
 			self,
-			label="Automatically speak next-word predictions after each word",
+			label="Automatically speak next-word predictions\nafter each word",
 		)
 		self.announceAutomaticCheckbox.SetValue(
 			self._to_bool(settings.get("announceAutomaticPredictions", True)),
@@ -743,7 +942,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		# Speak partial-word suggestions as they refine while typing.
 		self.announcePartialCheckbox = wx.CheckBox(
 			self,
-			label="Automatically speak partial-word suggestions as I type",
+			label="Automatically speak partial-word suggestions\nas I type",
 		)
 		self.announcePartialCheckbox.SetValue(
 			self._to_bool(settings.get("announcePartialPredictions", False), default=False),
@@ -756,7 +955,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		sizer.Add(
 			wx.StaticText(
 				self,
-				label="Prediction pitch change (-50 to 100, 0 is normal pitch):",
+				label="Prediction pitch change (-50 to 100,\n0 is normal pitch):",
 			),
 			border=10,
 			flag=wx.TOP | wx.BOTTOM,
@@ -774,7 +973,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		sizer.Add(
 			wx.StaticText(
 				self,
-				label="Partial suggestion announcement delay in milliseconds (0-1000):",
+				label="Partial suggestion announcement delay\nin milliseconds (0-1000):",
 			),
 			border=10,
 			flag=wx.TOP | wx.BOTTOM,
@@ -796,7 +995,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		# a different prediction pitch.
 		self.concisePartialCheckbox = wx.CheckBox(
 			self,
-			label="Speak predictions without the words Suggestions or Predictions first",
+			label="Speak predictions without the words\nSuggestions or Predictions first",
 		)
 		self.concisePartialCheckbox.SetValue(
 			self._to_bool(
@@ -813,7 +1012,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		# never used for acceptance.
 		self.tabAcceptCheckbox = wx.CheckBox(
 			self,
-			label="Tab accepts the first prediction, partial or whole word (Escape dismisses predictions)",
+			label="Tab accepts the first prediction, partial or whole word\n(Escape dismisses predictions)",
 		)
 		self.tabAcceptCheckbox.SetValue(
 			self._to_bool(
@@ -829,7 +1028,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		# default and only armed briefly after predictions speak.
 		self.numberAcceptCheckbox = wx.CheckBox(
 			self,
-			label="Number keys accept predictions for a few seconds after they are announced",
+			label="Number keys accept predictions for a few seconds\nafter they are announced",
 		)
 		self.numberAcceptCheckbox.SetValue(
 			self._to_bool(
@@ -859,7 +1058,35 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		self.learningCheckbox.SetValue(self._to_bool(settings.get("learningEnabled", True)))
 		sizer.Add(self.learningCheckbox, border=10, flag=wx.BOTTOM)
 
+		self.forgetWordButton = wx.Button(self, label="Forget a learned word...")
+		self.forgetWordButton.Bind(wx.EVT_BUTTON, lambda event: self._forget_word())
+		sizer.Add(self.forgetWordButton, border=10, flag=wx.BOTTOM)
+		self.clearLearningButton = wx.Button(
+			self,
+			label="Clear all learned data...",
+		)
+		self.clearLearningButton.Bind(wx.EVT_BUTTON, lambda event: self._clear_learning())
+		sizer.Add(self.clearLearningButton, border=10, flag=wx.BOTTOM)
+
 		# Kneser-Ney smoothing
+		self.spaceAfterCheckbox = wx.CheckBox(
+			self,
+			label="Add a space after an accepted prediction",
+		)
+		self.spaceAfterCheckbox.SetValue(
+			self._to_bool(settings.get("spaceAfterPrediction", True)),
+		)
+		sizer.Add(self.spaceAfterCheckbox, border=10, flag=wx.BOTTOM)
+
+		self.capitalizeICheckbox = wx.CheckBox(
+			self,
+			label="Capitalize a typed standalone i to I",
+		)
+		self.capitalizeICheckbox.SetValue(
+			self._to_bool(settings.get("capitalizeTypedI", True)),
+		)
+		sizer.Add(self.capitalizeICheckbox, border=10, flag=wx.BOTTOM)
+
 		self.smoothingCheckbox = wx.CheckBox(
 			self,
 			label="Use Kneser-Ney smoothing (better predictions, same speed)",
@@ -871,10 +1098,18 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		if _ONNX_AVAILABLE:
 			self.lstmCheckbox = wx.CheckBox(
 				self,
-				label="Use LSTM neural network predictor (experimental, requires onnxruntime)",
+				label="Use LSTM neural network predictor\n(also requires experimental bundled neural DLL below)",
 			)
 			self.lstmCheckbox.SetValue(self._to_bool(settings.get("useLstm", False)))
 			sizer.Add(self.lstmCheckbox, border=10, flag=wx.BOTTOM)
+			self.experimentalNeuralCheckbox = wx.CheckBox(
+				self,
+				label="Enable experimental bundled neural DLL\n(test only; can crash NVDA, leave off unless testing)",
+			)
+			self.experimentalNeuralCheckbox.SetValue(
+				self._to_bool(settings.get("useExperimentalBundledNeural", False))
+			)
+			sizer.Add(self.experimentalNeuralCheckbox, border=10, flag=wx.BOTTOM)
 
 		# Disable in terminals
 		self.terminalCheckbox = wx.CheckBox(self, label="Disable in terminal applications")
@@ -903,7 +1138,7 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		sizer.Add(
 			wx.StaticText(
 				self,
-				label="Enter app names separated by commas. winword, winword.exe, and a full path all work. For a browser, the browser name covers every site in that browser.",
+				label="Enter app names separated by commas. winword,\nwinword.exe, and a full path all work. For a browser,\nthe browser name covers every site in that browser.",
 			),
 			border=5,
 			flag=wx.BOTTOM,
@@ -942,6 +1177,44 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		)
 		sizer.Add(self.addLastAppToExcludedButton, border=10, flag=wx.BOTTOM)
 
+	def _forget_word(self):
+		plugin = SettingsPanel._plugin
+		if not plugin:
+			ui.message("Word Predictor is not running")
+			return
+		dialog = wx.TextEntryDialog(
+			self,
+			"Type the learned word to forget:",
+			"Forget a learned word",
+		)
+		try:
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+			word = dialog.GetValue().strip()
+		finally:
+			dialog.Destroy()
+		if word:
+			plugin._forget_learned_word(word)
+
+	def _clear_learning(self):
+		plugin = SettingsPanel._plugin
+		if not plugin:
+			ui.message("Word Predictor is not running")
+			return
+		dialog = wx.MessageDialog(
+			self,
+			"Clear all words and patterns Word Predictor learned from your typing? "
+			"The built-in dictionary will stay.",
+			"Clear all learned data",
+			wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+		)
+		try:
+			confirmed = dialog.ShowModal() == wx.ID_YES
+		finally:
+			dialog.Destroy()
+		if confirmed:
+			plugin._clear_all_learning()
+
 	def _add_last_app(self, text_ctrl):
 		"""Append the last non-NVDA app the plugin saw to a list field."""
 		plugin = SettingsPanel._plugin
@@ -972,9 +1245,14 @@ class SettingsPanel(gui.settingsDialogs.SettingsPanel):
 		settings["numberKeysAcceptAnnouncedPredictions"] = self.numberAcceptCheckbox.IsChecked()
 		settings["numberSelectionTimeoutSeconds"] = int(self.numberTimeoutSpinner.GetValue())
 		settings["learningEnabled"] = self.learningCheckbox.IsChecked()
+		settings["spaceAfterPrediction"] = self.spaceAfterCheckbox.IsChecked()
+		settings["capitalizeTypedI"] = self.capitalizeICheckbox.IsChecked()
 		settings["useSmoothing"] = self.smoothingCheckbox.IsChecked()
 		if _ONNX_AVAILABLE:
 			settings["useLstm"] = self.lstmCheckbox.IsChecked()
+			settings["useExperimentalBundledNeural"] = (
+				self.experimentalNeuralCheckbox.IsChecked()
+			)
 		settings["disableInTerminals"] = self.terminalCheckbox.IsChecked()
 		settings["appListMode"] = (
 			APP_LIST_ONLY_ALLOWED
@@ -1005,8 +1283,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _personal_data_file(self):
 		return os.path.join(globalVars.appArgs.configPath, "wordPredictor_personal.json")
 
+	@property
+	def _learning_delta_file(self):
+		return os.path.join(globalVars.appArgs.configPath, "wordPredictor_learned_delta.json")
+
 	# Minimum characters before partial-word prediction kicks in
 	MIN_PARTIAL_LENGTH = 2
+
+	# In editors that deliver both the Space key gesture and a typed
+	# space character (Notepad), the typed character follows the key
+	# almost immediately. Ignore a typed space this soon after the
+	# Space key script handled the same press, so one press ends the
+	# word exactly once. Editors that deliver no typed space at all
+	# (QuickMail, all compose modes) rely on the key script alone.
+	SPACE_KEY_DEDUPE_SECONDS = 0.3
 
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
@@ -1027,20 +1317,29 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._number_selection_until = 0.0
 		self._number_selection_is_partial = False
 		self._inserting_prediction = False
+		self._synthetic_chars = deque()
+		self._typing_generation = 0
+		self._token_invalid = False
+		self._pending_word = ""
+		self._pending_ending_char = None
+		self._cleanup_generation = 0
 		self._prediction_space_pending = False
-		self._refresh_settings()
+		self._last_space_key_handled_at = 0.0
+		self._space_key_bound = False
 		self._lstm_predictor = None
-		if _ONNX_AVAILABLE:
-			# Paths relative to the add-on directory
-			addon_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-			model_path = os.path.join(addon_dir, "data", "wordpredictor_slm_v2.onnx")
-			vocab_path = os.path.join(addon_dir, "data", "wordpredictor_slm_v2_vocab.json")
-			if os.path.exists(model_path) and os.path.exists(vocab_path):
-				try:
-					self._lstm_predictor = OnnxLstmPredictor(model_path, vocab_path)
-				except Exception:
-					self._lstm_predictor = None
+		self._lstm_init_state = "not_started"
+		self._lstm_init_generation = 0
+		self._lstm_init_lock = threading.Lock()
+		self._refresh_settings()
+		# Never load the native neural DLL during global-plugin
+		# initialization. Test7 did so and an OrtApi index error stopped
+		# NVDA before speech. Even with the corrected table, native
+		# loading is separately opt-in and deferred until after startup.
+		if self._neural_native_allowed():
+			wx.CallLater(5000, self._schedule_lstm_init)
 		self._save_lock = threading.Lock()
+		self._save_thread = None
+		self._save_pending = False
 		self._last_learning_save = time.monotonic()
 		self._dirty = False  # True when n-grams have been modified
 		self._last_ending_char = None  # Last punctuation that ended a word (for spacing/capitalization)
@@ -1110,17 +1409,100 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._disabled_app_names = self._parse_app_list(settings.get("disabledApps", ""))
 		self._model.set_smoothing(to_bool(settings.get("useSmoothing", True)))
 		self._use_lstm = to_bool(settings.get("useLstm", False), default=False)
+		self._use_experimental_bundled_neural = to_bool(
+			settings.get("useExperimentalBundledNeural", False),
+			default=False,
+		)
+		self._space_after_prediction = to_bool(settings.get("spaceAfterPrediction", True))
+		self._capitalize_typed_i = to_bool(settings.get("capitalizeTypedI", True))
 		self._clear_prediction_state()
+		# Space is bound only while focus is in a predictable edit
+		# field; a settings change (including disabling prediction)
+		# must re-evaluate that immediately.
+		self._update_space_key_binding()
+
+	def _neural_native_allowed(self):
+		"""True only for explicit experimental native-neural opt-in."""
+		return bool(
+			_ONNX_AVAILABLE
+			and getattr(self, "_enabled", False)
+			and getattr(self, "_use_lstm", False)
+			and getattr(self, "_use_experimental_bundled_neural", False)
+		)
+
+	def _schedule_lstm_init(self):
+		"""Start deferred neural loading off NVDA's main thread."""
+		if not self._neural_native_allowed():
+			return False
+		with self._lstm_init_lock:
+			if self._lstm_init_state in ("loading", "ready", "failed"):
+				return False
+			self._lstm_init_state = "loading"
+			self._lstm_init_generation += 1
+			generation = self._lstm_init_generation
+		thread = threading.Thread(
+			target=self._load_lstm_predictor,
+			args=(generation,),
+			name="WordPredictorNeuralInit",
+			daemon=True,
+		)
+		thread.start()
+		return True
+
+	def _load_lstm_predictor(self, generation):
+		"""Construct the neural predictor in a background thread."""
+		predictor = None
+		try:
+			addon_dir = os.path.dirname(os.path.dirname(__file__))
+			model_path = os.path.join(addon_dir, "data", "wordpredictor_slm_v2.onnx")
+			vocab_path = os.path.join(
+				addon_dir, "data", "wordpredictor_slm_v2_vocab.json"
+			)
+			dll_dir = os.path.join(addon_dir, "lib")
+			if os.path.exists(model_path) and os.path.exists(vocab_path):
+				predictor = OnnxLstmPredictor(
+					model_path,
+					vocab_path,
+					dll_dir=dll_dir,
+					allow_native=True,
+				)
+				if not predictor.available:
+					predictor = None
+		except Exception:
+			log.exception("WordPredictor deferred neural initialization failed")
+			predictor = None
+		with self._lstm_init_lock:
+			if generation != self._lstm_init_generation:
+				return
+			self._lstm_predictor = predictor
+			self._lstm_init_state = "ready" if predictor else "failed"
+		if predictor:
+			log.info("WordPredictor experimental neural predictor loaded")
+		else:
+			log.warning("WordPredictor neural predictor unavailable; using n-grams")
 
 	def _clear_prediction_state(self):
 		"""Forget the current word and suggestions, e.g. after focus moves."""
 		self._current_word = ""
+		self._token_invalid = False
+		self._pending_word = ""
+		self._pending_ending_char = None
+		self._cleanup_generation = getattr(self, "_cleanup_generation", 0) + 1
 		self._predictions = []
 		self._partial_predictions = []
 		self._prediction_app_name = ""
 		self._last_announced_partials = []
 		self._number_selection_until = 0.0
 		self._partial_announce_generation += 1
+
+	def _reset_after_cursor_move(self):
+		"""Forget word/context after arrows, Home/End, or similar."""
+		self._typing_generation = getattr(self, "_typing_generation", 0) + 1
+		self._word_buffer = []
+		self._last_ending_char = None
+		self._prediction_space_pending = False
+		self._clear_prediction_state()
+		self._disarm_number_selection()
 
 	@staticmethod
 	def _normalize_app_name(raw):
@@ -1164,7 +1546,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			return ""
 
-	def _is_edit_field(self, obj=None):
+	def _is_edit_field(self, obj=None, include_focus=True):
 		"""Return True only for a genuinely editable, non-protected field.
 
 		Windows 11 Notepad and some other UIA editors expose the editing
@@ -1174,13 +1556,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		nearby parents because typed-character events can arrive on a
 		wrapper object. Never predict or learn in read-only or
 		password/protected fields, and do not treat browse mode as typing.
+
+		With include_focus=False only obj (and its parents) count. The
+		Space-key binding uses that stricter check on gainFocus, where
+		api.getFocusObject() may still be the previous field and must
+		not keep Space bound after focus leaves an edit field.
 		"""
 		try:
 			from controlTypes import Role, State
 			from NVDAObjects.behaviors import EditableText
 
 			candidates = []
-			for candidate in (obj, api.getFocusObject()):
+			sources = (obj, api.getFocusObject()) if include_focus else (obj,)
+			for candidate in sources:
 				if candidate is not None and candidate not in candidates:
 					candidates.append(candidate)
 			expanded = []
@@ -1192,16 +1580,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					expanded.append(current)
 					current = getattr(current, "parent", None)
 
+			# Browse mode wins over every editable candidate. The edit
+			# object itself may carry no treeInterceptor while a parent
+			# document does, so scan all candidates before accepting
+			# any of them as editable; otherwise the child would match
+			# first and browse mode would never be seen.
 			for candidate in expanded:
-				states = getattr(candidate, "states", set()) or set()
-				if State.READONLY in states or State.PROTECTED in states:
-					continue
 				tree_interceptor = getattr(candidate, "treeInterceptor", None)
 				if tree_interceptor is not None and not getattr(
 					tree_interceptor,
 					"passThrough",
 					True,
 				):
+					return False
+
+			for candidate in expanded:
+				states = getattr(candidate, "states", set()) or set()
+				if State.READONLY in states or State.PROTECTED in states:
 					continue
 				if isinstance(candidate, EditableText):
 					return True
@@ -1266,47 +1661,80 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		"""One gate for typing, on-demand prediction, and acceptance."""
 		return bool(self._enabled and not self._should_disable(obj) and self._is_edit_field(obj))
 
+	def _can_predict_space_key(self, obj=None):
+		"""Gate for Space-key binding and bookkeeping.
+
+		Same rules as _can_predict, but judged on the given/focus
+		object alone, never on a possibly stale previous focus.
+		"""
+		obj = obj or api.getFocusObject()
+		return bool(
+			obj
+			and self._enabled
+			and not self._should_disable(obj)
+			and self._is_edit_field(obj, include_focus=False)
+		)
+
 	def event_gainFocus(self, obj, nextHandler):
 		"""Track the last real app and drop stale suggestions on focus change."""
 		try:
 			app_name = self._current_app_name(obj)
 			if app_name and app_name != "nvda":
 				self._last_app_name = app_name
-			if app_name != self._prediction_app_name:
+			focus_id = id(obj) if obj is not None else None
+			if app_name != self._prediction_app_name or focus_id != getattr(self, "_focus_obj_id", None):
+				self._typing_generation = getattr(self, "_typing_generation", 0) + 1
 				self._prediction_space_pending = False
+				self._word_buffer = []
+				self._last_ending_char = None
 				self._clear_prediction_state()
+			self._focus_obj_id = focus_id
 		except Exception:
 			pass
 		nextHandler()
-
-	def _load_ngrams(self):
-		"""Load n-gram data from learned file, falling back to bundled data."""
-		# Try learned file first (has accumulated learning)
 		try:
-			learned_path = self._learned_data_file
-			if os.path.exists(learned_path):
-				with open(learned_path, "r", encoding="utf-8") as f:
-					data = json.load(f)
-				self._model.load(
-					data.get("bigrams", {}),
-					data.get("trigrams", {}),
-					data.get("personalWords", {}),
-				)
-				self._load_personal_learning()
-				return
+			self._update_space_key_binding(obj)
 		except Exception:
 			pass
 
-		# Fall back to bundled data file
+	def _load_ngrams(self):
+		"""Load base n-grams, then apply the small learning delta.
+
+		Older versions rewrote the whole learned model. That file is
+		still honored as the base when present; new learning is saved
+		only as a delta overlay, so periodic saves stay small.
+		"""
+		delta = {}
 		try:
-			with open(self.BUNDLED_DATA_FILE, "r", encoding="utf-8") as f:
-				data = json.load(f)
-			self._model.load(
-				data.get("bigrams", {}),
-				data.get("trigrams", {}),
-			)
+			if os.path.exists(self._learning_delta_file):
+				with open(self._learning_delta_file, "r", encoding="utf-8") as f:
+					delta = json.load(f)
 		except Exception:
-			self._model.load({}, {})
+			delta = {}
+		loaded = False
+		if not delta.get("resetLearning"):
+			try:
+				learned_path = self._learned_data_file
+				if os.path.exists(learned_path):
+					with open(learned_path, "r", encoding="utf-8") as f:
+						data = json.load(f)
+					self._model.load(
+						data.get("bigrams", {}),
+						data.get("trigrams", {}),
+						data.get("personalWords", {}),
+					)
+					loaded = True
+			except Exception:
+				loaded = False
+		if not loaded:
+			try:
+				with open(self.BUNDLED_DATA_FILE, "r", encoding="utf-8") as f:
+					data = json.load(f)
+				self._model.load(data.get("bigrams", {}), data.get("trigrams", {}))
+			except Exception:
+				self._model.load({}, {})
+		if delta:
+			self._model.apply_learning_delta(delta)
 		self._load_personal_learning()
 
 	def _load_personal_learning(self):
@@ -1331,20 +1759,58 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._personal_save_error = f"{type(exc).__name__}: {exc}"
 			return False
 
-	def _save_ngrams(self):
-		"""Save n-gram data to the learned file in NVDA's user config."""
-		if not self._dirty:
-			return
+	def _write_learning_delta(self, data):
+		path = self._learning_delta_file
+		temp_path = path + ".tmp"
+		with self._save_lock:
+			with open(temp_path, "w", encoding="utf-8") as f:
+				json.dump(data, f)
+			os.replace(temp_path, path)
 
-		try:
-			with self._save_lock:
-				data = self._model.to_dict()
-				with open(self._learned_data_file, "w", encoding="utf-8") as f:
-					json.dump(data, f)
-				self._dirty = False
-		except Exception:
-			# Don't crash NVDA if saving fails
-			pass
+	def _save_ngrams(self, wait=False):
+		"""Save only learned additions, atomically and off the typing path.
+
+		The snapshot is copied on the calling thread (the delta is
+		small), then JSON writing happens in a background thread.
+		Manual save and terminate pass wait=True.
+		"""
+		if not getattr(self, "_dirty", False) and not wait:
+			return True
+		data = self._model.learning_delta_dict()
+		self._dirty = False
+		if wait:
+			thread = getattr(self, "_save_thread", None)
+			if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+				thread.join()
+			try:
+				self._write_learning_delta(data)
+				return True
+			except Exception:
+				self._dirty = True
+				return False
+		if getattr(self, "_save_thread", None) is not None and self._save_thread.is_alive():
+			self._save_pending = True
+			self._dirty = True
+			return True
+
+		def worker():
+			try:
+				self._write_learning_delta(data)
+			except Exception:
+				self._dirty = True
+			finally:
+				self._save_thread = None
+				if getattr(self, "_save_pending", False):
+					self._save_pending = False
+					self._save_ngrams()
+
+		self._save_thread = threading.Thread(
+			target=worker,
+			name="WordPredictorLearningSave",
+			daemon=True,
+		)
+		self._save_thread.start()
+		return True
 
 	def _maybe_save_learning(self):
 		"""Save learning periodically, not only on clean NVDA exit."""
@@ -1352,6 +1818,35 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if now - getattr(self, "_last_learning_save", 0.0) >= 300:
 			self._last_learning_save = now
 			self._save_ngrams()
+
+	def _forget_learned_word(self, word):
+		word = (word or "").strip()
+		if not _is_learnable_word(word):
+			ui.message("That is not a single learned word")
+			return False
+		existed = self._model.forget_word(word)
+		self._dirty = True
+		self._save_personal_learning()
+		self._save_ngrams()
+		ui.message(f"Forgot learned word {word}" if existed else f"{word} was not in learned data")
+		return existed
+
+	def _clear_all_learning(self):
+		"""Reset to bundled data and clear personal vocabulary."""
+		self._model.clear_personal()
+		try:
+			with open(self.BUNDLED_DATA_FILE, "r", encoding="utf-8") as f:
+				data = json.load(f)
+			self._model.load(data.get("bigrams", {}), data.get("trigrams", {}))
+		except Exception:
+			self._model.load({}, {})
+		self._model.mark_learning_reset()
+		self._word_buffer = []
+		self._clear_prediction_state()
+		self._dirty = True
+		self._save_personal_learning()
+		self._save_ngrams(wait=True)
+		ui.message("Cleared all Word Predictor learned data")
 
 	def _get_predictions(self):
 		"""Get word predictions based on the current word buffer.
@@ -1367,11 +1862,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		ngram_preds = self._model.predict(self._word_buffer, self._max_predictions)
 
 		# If LSTM is not enabled/available, just return n-gram
-		if not (self._use_lstm and self._lstm_predictor and self._lstm_predictor.available):
+		if not self._neural_native_allowed():
+			return ngram_preds
+		if not (self._lstm_predictor and self._lstm_predictor.available):
+			# First need after startup/settings change: load in the
+			# background and answer this prediction with n-grams.
+			self._schedule_lstm_init()
 			return ngram_preds
 
-		# Get LSTM predictions with probabilities
-		lstm_preds = self._lstm_predictor.predict(self._word_buffer, self._max_predictions)
+		# Get LSTM predictions with probabilities. Any neural failure
+		# disables it for this session and falls back to n-grams.
+		try:
+			lstm_preds = self._lstm_predictor.predict(self._word_buffer, self._max_predictions)
+		except Exception:
+			log.exception("WordPredictor neural prediction failed; using n-grams")
+			with self._lstm_init_lock:
+				self._lstm_init_state = "failed"
+			return ngram_preds
 
 		if not lstm_preds:
 			return ngram_preds
@@ -1380,7 +1887,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		blended = []
 		seen = set()
 		for word, _ in lstm_preds:
-			if word not in seen:
+			if word not in seen and not self._model._is_unproven_personal(word):
 				blended.append(word)
 				seen.add(word)
 		for word in ngram_preds:
@@ -1450,12 +1957,88 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		"kb:NVDA+alt+o": "onDemandPrediction",
 		**{f"kb:NVDA+control+{d}": f"acceptPrediction{d}" for d in "123456789"},
 		"kb:NVDA+control+0": "acceptPrediction10",
+		# Space is watched directly because some editors (QuickMail in
+		# every compose mode) never deliver a typed space character, so
+		# word boundaries would otherwise never be seen. It is NOT bound
+		# statically: _main_gestures() only includes it while focus is
+		# in a predictable edit field. A static global Space binding
+		# would shadow browse-mode activation/scrolling, because
+		# gesture.send() bypasses NVDA scripts; even the dynamic
+		# binding can go stale when browse mode is toggled without a
+		# focus change, so script_spaceKey hands a browse-mode press
+		# back to the tree interceptor instead of sending it raw.
+		"kb:space": "spaceKey",
+		**{
+			f"kb:{key}": "cursorMove"
+			for key in (
+				"leftArrow",
+				"rightArrow",
+				"upArrow",
+				"downArrow",
+				"home",
+				"end",
+				"pageUp",
+				"pageDown",
+			)
+		},
+	}
+	_DYNAMIC_GESTURES: ClassVar[dict] = {
+		"kb:space": "spaceKey",
+		**{
+			f"kb:{key}": "cursorMove"
+			for key in (
+				"leftArrow",
+				"rightArrow",
+				"upArrow",
+				"downArrow",
+				"home",
+				"end",
+				"pageUp",
+				"pageDown",
+			)
+		},
 	}
 	_TRANSIENT_GESTURES: ClassVar[dict] = {
 		"kb:tab": "tabAcceptPartialPrediction",
 		"kb:escape": "escapeDismissPredictions",
 		**{f"kb:{d}": f"numberKey{d}" for d in "1234567890"},
 	}
+
+	def _main_gestures(self):
+		"""Main gestures to (re)bind, with Space only when it should be live."""
+		gestures = dict(self._MAIN_GESTURES)
+		if not getattr(self, "_space_key_bound", False):
+			for gesture in self._DYNAMIC_GESTURES:
+				gestures.pop(gesture, None)
+		return gestures
+
+	def _update_space_key_binding(self, obj=None):
+		"""Bind Space only while focus is in a predictable edit field.
+
+		Called on gainFocus, on settings refresh, and on toggle. When
+		focus is anywhere else (buttons, dialogs, excluded apps,
+		prediction off) Space is unbound. Toggling browse mode fires
+		no gainFocus, so the binding can survive into browse mode;
+		script_spaceKey detects that press, unbinds, and dispatches
+		it to browse mode rather than typing it.
+		"""
+		should_bind = self._can_predict_space_key(obj)
+		if should_bind and not getattr(self, "_space_key_bound", False):
+			try:
+				self.bindGestures(self._DYNAMIC_GESTURES)
+			except Exception:
+				return
+			self._space_key_bound = True
+		elif not should_bind:
+			# Attempt removal even if the flag says unbound, so a failed
+			# removal is retried on the next focus/settings change. The
+			# script's own predictable check protects Space meanwhile.
+			for gesture in self._DYNAMIC_GESTURES:
+				try:
+					self.removeGestureBinding(gesture)
+				except Exception:
+					pass
+			self._space_key_bound = False
 
 	def _bind_transient_gestures(self):
 		"""Bind Tab/Escape/number keys only while predictions are active.
@@ -1476,7 +2059,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 		try:
 			self.clearGestureBindings()
-			self.bindGestures(self._MAIN_GESTURES)
+			self.bindGestures(self._main_gestures())
 		except Exception:
 			pass
 		self._transient_bound = False
@@ -1570,24 +2153,95 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 		wx.CallLater(getattr(self, "_partial_announcement_delay_ms", 150), announce)
 
-	def _learn_from_word(self, word):
+	def _schedule_personal_save(self):
+		"""Write personal learning at most every few seconds.
+
+		Saving on every completed word put disk writes inside the
+		typed-character event, which stacked on top of heavy editors
+		(HTML compose) and delayed announcements. Mark dirty and let
+		a timer flush; terminate() still saves on exit.
+		"""
+		if getattr(self, "_personal_save_pending", False):
+			return
+		self._personal_save_pending = True
+
+		def flush():
+			self._personal_save_pending = False
+			self._save_personal_learning()
+
+		try:
+			wx.CallLater(5000, flush)
+		except Exception:
+			self._personal_save_pending = False
+			self._save_personal_learning()
+
+	def _queue_synthetic_chars(self, chars, now=None):
+		"""Remember exact characters we are about to inject.
+
+		Typed-character events matching the head of this queue are our
+		own insertion. Anything else is real typing and is tracked,
+		even if it arrives immediately after acceptance.
+		"""
+		if now is None:
+			now = time.monotonic()
+		queue = getattr(self, "_synthetic_chars", None)
+		if queue is None:
+			queue = self._synthetic_chars = deque()
+		for ch in chars:
+			queue.append((ch, now + 0.25))
+		self._inserting_prediction = bool(queue)
+
+	def _consume_synthetic_char(self, ch, now=None):
+		if now is None:
+			now = time.monotonic()
+		queue = getattr(self, "_synthetic_chars", None)
+		if not queue:
+			# Compatibility with older state/tests that set only the flag.
+			return bool(getattr(self, "_inserting_prediction", False))
+		while queue and queue[0][1] < now:
+			queue.popleft()
+		self._inserting_prediction = bool(queue)
+		# Resync if an editor drops an early synthetic event (for
+		# example a backspace) but delivers a later one.
+		for index, (expected, _expires) in enumerate(list(queue)[:4]):
+			if expected == ch:
+				for _ in range(index + 1):
+					queue.popleft()
+				self._inserting_prediction = bool(queue)
+				return True
+		return False
+
+	def _send_synthetic_keys(self, keys, typed_chars):
+		self._queue_synthetic_chars(typed_chars)
+		for key in keys:
+			keyboardHandler.KeyboardInputGesture.fromName(key).send()
+
+	def _learn_from_word(self, word, count_personal=True, append_context=True, context_buffer=None, train_model=True):
 		"""Record a completed word in context and, if enabled, learning.
 
 		Context must update even when learning is off; otherwise every
 		prediction keeps using stale context.
 		"""
-		if not word:
+		if not _is_learnable_word(word):
+			# Overlong: likely a phrase whose spaces never arrived.
+			# Do not learn it and do not let it pollute the context.
 			return
 		form = word
 		word = word.lower()
-		if self._learning_enabled:
-			self._model.learn(word, self._word_buffer, form=form)
+		if self._learning_enabled and train_model:
+			self._model.learn(
+				word,
+				self._word_buffer if context_buffer is None else context_buffer,
+				form=form,
+				count_personal=count_personal,
+			)
 			self._dirty = True
-			self._save_personal_learning()
+			self._schedule_personal_save()
 			self._maybe_save_learning()
-		self._word_buffer.append(word)
-		if len(self._word_buffer) > 8:
-			self._word_buffer.pop(0)
+		if append_context:
+			self._word_buffer.append(word)
+			if len(self._word_buffer) > 8:
+				self._word_buffer.pop(0)
 
 	def _accept_prediction(self, index, is_partial=False):
 		"""Insert a predicted word into the current text field.
@@ -1656,53 +2310,143 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if need_leading_space and not is_partial:
 			chars_to_type = " " + chars_to_type
 
-		# Record the full accepted word explicitly. Synthetic suffix
-		# characters must not be learned as if they were the whole word.
-		self._learn_from_word(word)
-		self._last_ending_char = None
-		self._clear_prediction_state()
+		# Do not mutate learning/context yet. Insertion is deferred
+		# while modifiers release; if real typing, focus, or cursor
+		# movement happens in that window, inserting would scramble
+		# text, so cancel instead and leave the user's typing alone.
+		typing_generation = getattr(self, "_typing_generation", 0)
+		accepted_app = self._current_app_name()
+		accepted_current_word = self._current_word
+		self._disarm_number_selection()
 
-		# Defer typing until Control is physically released.
-		# The prediction gesture includes NVDA+Control, so Control is
-		# physically held when the script fires. We poll for its release
-		# using getAsyncKeyState (physical keyboard state) and only type
-		# once it's up. This avoids all the problems of manually
-		# injecting key-up events (which can get intercepted by NVDA,
-		# corrupt modifier tracking, or get stuck).
 		def _do_type(retry_count=0):
-			import keyboardHandler
 			import winUser
 
-			# Check if Control is still physically held
+			if (
+				typing_generation != getattr(self, "_typing_generation", 0)
+				or accepted_current_word != self._current_word
+				or accepted_app != self._current_app_name()
+				or not self._can_predict()
+			):
+				ui.message("Prediction not inserted because typing continued")
+				return
 			if winUser.getAsyncKeyState(winUser.VK_CONTROL) & 0x8000:
-				# Retry up to 20 times (50ms each = ~1 second total)
 				if retry_count < 20:
 					wx.CallLater(50, lambda: _do_type(retry_count + 1))
 					return
-				else:
-					# Timeout: Control still held after 1 second
-					ui.message("Unable to insert prediction")
-					return
+				ui.message("Unable to insert prediction")
+				return
 
-			# Suppress our own synthetic characters in typed-character
-			# tracking; the full word was already recorded above.
-			self._inserting_prediction = True
+			# Record the full accepted word explicitly. Synthetic suffix
+			# characters must not be learned as if they were the whole
+			# word, and accepted predictions do not count toward
+			# personal vocabulary.
+			self._commit_pending_word()
+			self._learn_from_word(word, count_personal=False, train_model=False)
+			self._last_ending_char = None
+			self._clear_prediction_state()
+			keys = []
+			typed_chars = []
 			for char in chars_to_type:
-				if char.isupper():
-					keyboardHandler.KeyboardInputGesture.fromName(
-						f"shift+{char.lower()}",
-					).send()
+				typed_chars.append(char)
+				if char == " ":
+					keys.append("space")
+				elif char.isupper():
+					keys.append(f"shift+{char.lower()}")
+				elif char == "'":
+					keys.append("'")
 				else:
-					keyboardHandler.KeyboardInputGesture.fromName(char).send()
-			# Add a space after the word. If the next typed character
-			# is punctuation, that space is removed again.
-			keyboardHandler.KeyboardInputGesture.fromName("space").send()
-			self._prediction_space_pending = True
-
-			wx.CallLater(250, lambda: setattr(self, "_inserting_prediction", False))
+					keys.append(char)
+			if getattr(self, "_space_after_prediction", True):
+				keys.append("space")
+				typed_chars.append(" ")
+				self._prediction_space_pending = True
+			self._send_synthetic_keys(keys, typed_chars)
 			ui.message(f"Inserted: {word}")
 
 		wx.CallLater(TYPE_DELAY_MS, _do_type)
+
+	def _commit_pending_word(self):
+		"""Learn a punctuation-ended word once a boundary confirms it."""
+		pending = getattr(self, "_pending_word", "")
+		if not pending:
+			return False
+		self._pending_word = ""
+		self._pending_ending_char = None
+		context = self._word_buffer[:-1] if self._word_buffer and self._word_buffer[-1] == pending.lower() else self._word_buffer
+		self._learn_from_word(pending, append_context=False, context_buffer=context)
+		return True
+
+	def _discard_pending_word(self):
+		pending = getattr(self, "_pending_word", "")
+		if pending and self._word_buffer and self._word_buffer[-1] == pending.lower():
+			self._word_buffer.pop()
+		self._pending_word = ""
+		self._pending_ending_char = None
+
+	def _schedule_synthetic_cleanup(self, keys, typed_chars):
+		"""Delay backspace cleanup briefly; cancel if typing continues."""
+		self._cleanup_generation = getattr(self, "_cleanup_generation", 0) + 1
+		generation = self._cleanup_generation
+
+		def cleanup():
+			if generation != getattr(self, "_cleanup_generation", 0):
+				return
+			self._send_synthetic_keys(keys, typed_chars)
+
+		try:
+			wx.CallLater(50, cleanup)
+		except Exception:
+			cleanup()
+
+	def _end_word_on_space(self):
+		"""End the current word; the space is already in the text.
+
+		Shared by the typed-space path and the Space-key script, so
+		both behave identically: capitalize standalone "i", learn the
+		word, clear partials, predict and announce the next word.
+		Returns True if a word was ended.
+		"""
+		if getattr(self, "_pending_word", ""):
+			self._commit_pending_word()
+			self._current_word = ""
+			self._token_invalid = False
+			self._partial_predictions = []
+			self._last_announced_partials = []
+			self._last_ending_char = None
+			self._predictions = self._get_predictions()
+			if self._predictions and self._announce_automatic:
+				self._beep()
+				self._announce_predictions()
+			return True
+		if getattr(self, "_token_invalid", False):
+			self._token_invalid = False
+			self._current_word = ""
+			self._partial_predictions = []
+			self._predictions = []
+			return True
+		if not getattr(self, "_current_word", ""):
+			self._last_ending_char = None
+			return False
+		if self._current_word == "i" and getattr(self, "_capitalize_typed_i", True):
+			# Text is now "i ". Delay the backspace cleanup briefly
+			# and cancel it if typing continues, so backspaces can
+			# never delete newer characters.
+			self._schedule_synthetic_cleanup(
+				["backspace", "backspace", "shift+i", "space"],
+				["\x08", "\x08", "I", " "],
+			)
+			self._current_word = "I"
+		self._learn_from_word(self._current_word)
+		self._current_word = ""
+		self._partial_predictions = []
+		self._last_announced_partials = []
+		self._last_ending_char = None
+		self._predictions = self._get_predictions()
+		if self._predictions and self._announce_automatic:
+			self._beep()
+			self._announce_predictions()
+		return True
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+alt+p",
@@ -1717,6 +2461,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		else:
 			ui.message("Word prediction off")
 			self._clear_prediction_state()
+		self._update_space_key_binding()
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+alt+l",
@@ -1725,8 +2470,75 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_saveLearning(self, gesture):
 		self._save_personal_learning()
-		self._save_ngrams()
+		self._dirty = True
+		self._save_ngrams(wait=True)
 		ui.message("Word prediction learning saved")
+
+	@scriptHandler.script(
+		gesture="kb:NVDA+alt+c",
+		description="Clear learned personal vocabulary (press twice to confirm)",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_clearPersonalLearning(self, gesture):
+		"""Forget personal words learned from typing; dictionary stays.
+
+		First press warns and arms confirmation for 10 seconds; second
+		press within that window clears. For cleaning up learned typos
+		or words learned while a bug broke word boundaries.
+		"""
+		import time
+
+		now = time.monotonic()
+		armed = getattr(self, "_clear_personal_armed_until", 0)
+		if now > armed:
+			self._clear_personal_armed_until = now + 10
+			count, _top = self._model.personal_word_summary()
+			ui.message(
+				f"Press NVDA Alt C again within 10 seconds to clear "
+				f"{count} learned personal words. Built-in dictionary stays."
+			)
+			return
+		self._clear_personal_armed_until = 0
+		cleared = self._model.clear_personal()
+		self._dirty = True
+		self._save_personal_learning()
+		ui.message(f"Cleared {cleared} learned personal words")
+
+	@scriptHandler.script(
+		description="Forget a learned word",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_forgetLearnedWord(self, gesture):
+		dialog = wx.TextEntryDialog(
+			gui.mainFrame,
+			"Type the learned word to forget:",
+			"Forget a learned word",
+		)
+		try:
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+			word = dialog.GetValue().strip()
+		finally:
+			dialog.Destroy()
+		if word:
+			self._forget_learned_word(word)
+
+	@scriptHandler.script(
+		description="Clear all learned data (press twice to confirm)",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_clearAllLearning(self, gesture):
+		now = time.monotonic()
+		armed = getattr(self, "_clear_all_armed_until", 0)
+		if now > armed:
+			self._clear_all_armed_until = now + 10
+			ui.message(
+				"Press the clear all learned data command again within "
+				"10 seconds to confirm. Built-in dictionary stays."
+			)
+			return
+		self._clear_all_armed_until = 0
+		self._clear_all_learning()
 
 	@scriptHandler.script(
 		gesture="kb:NVDA+alt+o",
@@ -1824,12 +2636,120 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		category=SCRIPT_CATEGORY,
 	)
 	def script_escapeDismissPredictions(self, gesture):
+		self._typing_generation = getattr(self, "_typing_generation", 0) + 1
 		if (
 			getattr(self, "_tab_accepts_partial", False) or getattr(self, "_number_keys_accept", False)
 		) and self._dismiss_predictions():
 			ui.message("Predictions dismissed")
 		else:
 			gesture.send()
+
+	def _dispatch_space_to_browse_mode(self, obj, gesture):
+		"""Hand Space to the browse-mode tree interceptor, if active.
+
+		Global plugins are looked up before the tree interceptor, so
+		while Space is bound here it shadows browse mode's own Space
+		script (activatePosition). gesture.send() cannot substitute:
+		it sends the raw key to the operating system, bypassing NVDA
+		scripts, so in browse mode it types a space into the focused
+		edit field instead of activating the browse-cursor object.
+		Executing the interceptor's script for this gesture restores
+		exactly what NVDA would have done without this add-on.
+		Returns True if browse mode handled the press.
+		"""
+		try:
+			tree_interceptor = getattr(obj, "treeInterceptor", None)
+			if tree_interceptor is None or getattr(
+				tree_interceptor,
+				"passThrough",
+				True,
+			):
+				return False
+			script = None
+			get_script = getattr(tree_interceptor, "getScript", None)
+			if callable(get_script):
+				script = get_script(gesture)
+			if script is None:
+				script = getattr(tree_interceptor, "script_activatePosition", None)
+			if script is None:
+				return False
+			scriptHandler.executeScript(script, gesture)
+			return True
+		except Exception:
+			return False
+
+	@scriptHandler.script(
+		description="Track Space as a word boundary for word prediction",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_spaceKey(self, gesture):
+		"""Watch the Space key itself for editors with no typed space.
+
+		QuickMail delivers typed letters but zero typed spaces in
+		plain, Markdown, and HTML compose (diagnostic log, Dec 2026),
+		so typed-character tracking alone never sees a word boundary
+		there. This script is bound only while focus is in a
+		predictable edit field (see _update_space_key_binding). In a
+		predictable field it sends Space through to the application
+		first, then does word-end bookkeeping; it never eats the key.
+
+		The binding can outlive its welcome: toggling browse mode
+		with NVDA+Space fires no gainFocus, so Space may still be
+		bound when the user presses it in browse mode. That first
+		press must activate the browse-cursor object, not type, so
+		the non-predictable path dispatches to browse mode instead
+		of sending the raw key (see _dispatch_space_to_browse_mode).
+
+		No default gesture is declared here on purpose: a static
+		kb:space binding would shadow browse-mode Space. Binding is
+		dynamic, through _MAIN_GESTURES/_main_gestures().
+		"""
+		obj = api.getFocusObject()
+		predictable = self._can_predict_space_key(obj)
+		if not predictable:
+			# Focus is not an edit field we predict in (browse mode,
+			# button, dialog, excluded app, prediction off). Drop the
+			# binding so later presses are untouched until focus
+			# returns to an edit field, then give this press to
+			# browse mode if it is active; only otherwise send the
+			# raw key, which is what a button or excluded app needs.
+			self._update_space_key_binding(obj)
+			if not self._dispatch_space_to_browse_mode(obj, gesture):
+				gesture.send()
+			return
+		gesture.send()
+		# Synthetic insertion keys do not re-enter this script, so a
+		# press here is the user's own Space even immediately after an
+		# insertion. Track it; it also cancels deferred acceptance
+		# and delayed backspace cleanup.
+		self._typing_generation = getattr(self, "_typing_generation", 0) + 1
+		self._cleanup_generation = getattr(self, "_cleanup_generation", 0) + 1
+		# Record before bookkeeping so the typed space that follows in
+		# editors like Notepad is recognized as the same press.
+		self._last_space_key_handled_at = time.monotonic()
+		# The user typed this space themselves, so it is not the
+		# removable space after an accepted prediction.
+		self._prediction_space_pending = False
+		self._disarm_number_selection()
+		app_name = self._current_app_name(obj)
+		if app_name and app_name != "nvda":
+			self._last_app_name = app_name
+		self._prediction_app_name = app_name
+		self._end_word_on_space()
+
+	@scriptHandler.script(
+		description="Reset word prediction after cursor movement",
+		category=SCRIPT_CATEGORY,
+	)
+	def script_cursorMove(self, gesture):
+		obj = api.getFocusObject()
+		if not self._can_predict_space_key(obj):
+			self._update_space_key_binding(obj)
+			if not self._dispatch_space_to_browse_mode(obj, gesture):
+				gesture.send()
+			return
+		gesture.send()
+		self._reset_after_cursor_move()
 
 	def _handle_number_key(self, digit, gesture):
 		index = self._number_selection_index(digit)
@@ -2107,19 +3027,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def event_typedCharacter(self, obj, nextHandler, ch):
 		"""Track typed characters to build words and trigger predictions."""
 		nextHandler()
-		if self._inserting_prediction:
+		if self._consume_synthetic_char(ch):
 			return
+		# Any non-matching character is real typing. It cancels a
+		# deferred acceptance and any delayed backspace cleanup.
+		self._typing_generation = getattr(self, "_typing_generation", 0) + 1
+		self._cleanup_generation = getattr(self, "_cleanup_generation", 0) + 1
+		if ch in (" ", "\u00a0"):
+			last_space_key = getattr(self, "_last_space_key_handled_at", 0.0)
+			if last_space_key and time.monotonic() - last_space_key <= self.SPACE_KEY_DEDUPE_SECONDS:
+				self._last_space_key_handled_at = 0.0
+				return
 		if getattr(self, "_prediction_space_pending", False):
 			self._prediction_space_pending = False
-			if ch in {".", ",", "!", "?", ";", ":", "%", ")", "]", "}"}:
-				# Text is now word + space + punctuation. Remove the
-				# punctuation and space, then retype punctuation so it
-				# sits directly after the word.
-				self._inserting_prediction = True
-				keyboardHandler.KeyboardInputGesture.fromName("backspace").send()
-				keyboardHandler.KeyboardInputGesture.fromName("backspace").send()
-				keyboardHandler.KeyboardInputGesture.fromName(self._punctuation_gesture_name(ch)).send()
-				wx.CallLater(250, lambda: setattr(self, "_inserting_prediction", False))
+			if ch in {".", ",", "!", "?", ";", ":", "%", ")", "]", "}", '"', "”", "’"} and self._can_predict(obj):
+				# Text is word + space + punctuation. Delay cleanup;
+				# another real character cancels it, leaving the
+				# space rather than deleting newer text.
+				self._schedule_synthetic_cleanup(
+					["backspace", "backspace", self._punctuation_gesture_name(ch)],
+					["\x08", "\x08", ch],
+				)
 		if not ch.isdigit():
 			self._disarm_number_selection()
 		app_name = self._current_app_name(obj)
@@ -2131,9 +3059,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._prediction_app_name = app_name
 
 		if ch == "\x08":
+			if getattr(self, "_pending_word", ""):
+				self._discard_pending_word()
 			if self._current_word:
 				self._current_word = self._current_word[:-1]
-			if len(self._current_word) >= self.MIN_PARTIAL_LENGTH:
+			if not self._current_word:
+				self._token_invalid = False
+			if len(self._current_word) >= self.MIN_PARTIAL_LENGTH and not self._token_invalid:
 				self._partial_predictions = self._get_partial_predictions(self._current_word)
 				self._schedule_partial_announcement()
 			else:
@@ -2142,49 +3074,86 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._partial_announce_generation += 1
 			return
 
-		if ch.isalpha() or ch == "'":
+		pending = getattr(self, "_pending_word", "")
+		if pending:
+			if ch.isspace():
+				self._end_word_on_space()
+				return
+			if ch.isalpha() or ch in "'’" or ch.isdigit() or ch in "@/_#=\\":
+				# The punctuation was inside an email, URL, domain,
+				# filename, decimal, or similar token. Do not learn
+				# the fragment before it.
+				self._discard_pending_word()
+				self._token_invalid = True
+				self._current_word = ""
+				self._predictions = []
+				self._partial_predictions = []
+				return
+			self._commit_pending_word()
+
+		if ch.isalpha() or ch in "'’":
+			self._last_space_key_handled_at = 0.0
+			if getattr(self, "_token_invalid", False):
+				return
 			self._current_word += ch
 			if len(self._current_word) == 1:
 				self._predictions = []
 			if len(self._current_word) >= self.MIN_PARTIAL_LENGTH:
-				# Refine on every character so the top suggestion always
-				# matches what has actually been typed.
 				self._partial_predictions = self._get_partial_predictions(self._current_word)
 				self._schedule_partial_announcement()
 			else:
 				self._partial_predictions = []
+			return
 
-		elif ch == " ":
-			if self._current_word:
-				self._learn_from_word(self._current_word)
-				self._current_word = ""
-				self._partial_predictions = []
-				self._last_announced_partials = []
-				self._last_ending_char = None
-				self._predictions = self._get_predictions()
-				if self._predictions and self._announce_automatic:
-					self._beep()
-					self._announce_predictions()
+		if ch.isspace():
+			self._end_word_on_space()
+			return
+
+		# Digits and token-internal symbols invalidate the whole token.
+		if ch.isdigit() or ch in "@/_#=\\":
+			self._token_invalid = True
+			self._current_word = ""
+			self._predictions = []
+			self._partial_predictions = []
+			self._last_announced_partials = []
+			return
+
+		if getattr(self, "_token_invalid", False):
+			# Still inside an email/URL-like token until whitespace.
+			return
+
+		if self._current_word:
+			word = self._current_word
+			self._current_word = ""
+			self._partial_predictions = []
+			self._last_announced_partials = []
+			self._last_ending_char = ch
+			if _is_learnable_word(word):
+				# Provisional context for predictions; learning waits
+				# until whitespace or another boundary proves this was
+				# not part of a domain, filename, or decimal.
+				self._pending_word = word
+				self._pending_ending_char = ch
+				self._word_buffer.append(word.lower())
+				if len(self._word_buffer) > 8:
+					self._word_buffer.pop(0)
+			self._predictions = self._get_predictions()
+			if self._predictions and self._announce_automatic:
+				self._beep()
+				self._announce_predictions()
 		else:
-			if self._current_word:
-				self._learn_from_word(self._current_word)
-				self._current_word = ""
-				self._partial_predictions = []
-				self._last_announced_partials = []
+			self._predictions = []
+			self._partial_predictions = []
+			if ch in SENTENCE_ENDING_PUNCT or ch in CLAUSE_ENDING_PUNCT:
 				self._last_ending_char = ch
-				self._predictions = self._get_predictions()
-				if self._predictions and self._announce_automatic:
-					self._beep()
-					self._announce_predictions()
-			else:
-				self._predictions = []
-				self._partial_predictions = []
-				if ch in SENTENCE_ENDING_PUNCT or ch in CLAUSE_ENDING_PUNCT:
-					self._last_ending_char = ch
 
 	def terminate(self):
 		"""Save learning and unregister settings panel when NVDA exits."""
+		with self._lstm_init_lock:
+			self._lstm_init_generation += 1
+			self._lstm_init_state = "failed"
 		self._save_personal_learning()
-		self._save_ngrams()
+		self._dirty = True
+		self._save_ngrams(wait=True)
 		gui.settingsDialogs.NVDASettingsDialog.categoryClasses.remove(SettingsPanel)
 		super().terminate()
