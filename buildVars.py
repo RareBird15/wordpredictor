@@ -30,11 +30,11 @@ addon_info = AddonInfo(
 		"""Watches what you type and predicts the next word using n-gram analysis with Kneser-Ney smoothing. Predictions are announced through NVDA's speech engine and can be accepted with NVDA+Control+number keys (1 through 0). Learns from your writing over time. Includes partial-word prediction and terminal auto-detection and a custom app exclusion list and a settings panel.""",
 	),
 	# version
-	addon_version="1.9.0",
+	addon_version="1.9.1",
 	# Brief changelog for this version
 	# Translators: what's new content for the add-on version to be shown in the add-on store
 	addon_changelog=_(
-		"""Safer typing: accepting a prediction no longer scrambles or deletes text if you keep typing, and punctuation cleanup cannot erase newer characters. New forget-a-word and clear-all-learning options, cleaner learning that skips email/URL/digit fragments, and small atomic learning saves that do not stall typing. The bundled neural predictor now actually loads and predicts, but only as an experimental opt-in that defaults off, loads after startup in the background, and falls back to n-gram predictions on any failure.""",
+		"""Fixed arrow, Home, End, PageUp, and PageDown keys in edit fields not speaking the character or line. WordPredictor no longer intercepts cursor keys; NVDA handles them normally, and prediction context resets from caret events instead.""",
 	),
 	# Author(s)
 	addon_author="Lanie Carmelo-Molinar <lanie@lanie.work>",

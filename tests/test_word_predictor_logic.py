@@ -672,6 +672,88 @@ class FastTypingTests(unittest.TestCase):
 		self.assertEqual(plugin._word_buffer, [])
 		self.assertEqual(plugin._predictions, [])
 
+	def test_cursor_keys_are_not_bound(self):
+		cursor_keys = {
+			"kb:leftArrow",
+			"kb:rightArrow",
+			"kb:upArrow",
+			"kb:downArrow",
+			"kb:home",
+			"kb:end",
+			"kb:pageUp",
+			"kb:pageDown",
+		}
+		plugin_class = word_predictor.GlobalPlugin
+		self.assertTrue(cursor_keys.isdisjoint(plugin_class._MAIN_GESTURES))
+		self.assertTrue(cursor_keys.isdisjoint(plugin_class._DYNAMIC_GESTURES))
+		self.assertNotIn("cursorMove", plugin_class._MAIN_GESTURES.values())
+		self.assertNotIn("cursorMove", plugin_class._DYNAMIC_GESTURES.values())
+		self.assertFalse(hasattr(plugin_class, "script_cursorMove"))
+
+	def test_event_caret_calls_next_handler_and_resets_external_move(self):
+		plugin = self.make_typing_plugin()
+		plugin._current_word = "hel"
+		plugin._word_buffer = ["hello"]
+		plugin._predictions = ["world"]
+		plugin._last_typing_activity_at = 0.0
+		plugin._caret_reset_generation = 0
+		plugin._can_predict_space_key = lambda obj=None: True
+		calls = []
+		callbacks = []
+		real_call_later = word_predictor.wx.CallLater
+		word_predictor.wx.CallLater = lambda delay, func: callbacks.append((delay, func))
+		try:
+			plugin.event_caret(FakeObject(), lambda: calls.append("next"))
+		finally:
+			word_predictor.wx.CallLater = real_call_later
+		self.assertEqual(calls, ["next"])
+		self.assertEqual(len(callbacks), 1)
+		self.assertEqual(callbacks[0][0], plugin.CARET_RESET_DELAY_MS)
+		callbacks[0][1]()
+		self.assertEqual(plugin._current_word, "")
+		self.assertEqual(plugin._word_buffer, [])
+		self.assertEqual(plugin._predictions, [])
+
+	def test_event_caret_does_not_reset_during_typing_window(self):
+		plugin = self.make_typing_plugin()
+		plugin._current_word = "hel"
+		plugin._word_buffer = ["hello"]
+		plugin._last_typing_activity_at = word_predictor.time.monotonic()
+		plugin._caret_reset_generation = 0
+		plugin._can_predict_space_key = lambda obj=None: True
+		calls = []
+		callbacks = []
+		real_call_later = word_predictor.wx.CallLater
+		word_predictor.wx.CallLater = lambda delay, func: callbacks.append(func)
+		try:
+			plugin.event_caret(FakeObject(), lambda: calls.append("next"))
+		finally:
+			word_predictor.wx.CallLater = real_call_later
+		self.assertEqual(calls, ["next"])
+		self.assertEqual(callbacks, [])
+		self.assertEqual(plugin._current_word, "hel")
+		self.assertEqual(plugin._word_buffer, ["hello"])
+
+	def test_typed_character_cancels_pending_caret_reset(self):
+		plugin = self.make_typing_plugin()
+		plugin._current_word = "hel"
+		plugin._word_buffer = ["hello"]
+		plugin._last_typing_activity_at = 0.0
+		plugin._caret_reset_generation = 0
+		plugin._can_predict_space_key = lambda obj=None: True
+		callbacks = []
+		real_call_later = word_predictor.wx.CallLater
+		word_predictor.wx.CallLater = lambda delay, func: callbacks.append(func)
+		try:
+			plugin.event_caret(FakeObject(), lambda: None)
+			self.type_text(plugin, "l")
+		finally:
+			word_predictor.wx.CallLater = real_call_later
+		self.assertEqual(len(callbacks), 1)
+		callbacks[0]()
+		self.assertEqual(plugin._current_word, "hell")
+		self.assertEqual(plugin._word_buffer, ["hello"])
+
 
 class LearningFilterTests(unittest.TestCase):
 	def make_typing_plugin(self):

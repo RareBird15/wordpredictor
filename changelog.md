@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.9.1
+
+- Fixed arrow, Home, End, PageUp, and PageDown keys in edit fields moving the caret without NVDA speaking the character or line. WordPredictor no longer binds or intercepts cursor keys, so NVDA EditableText scripts handle them normally. Prediction word/context reset after cursor movement or mouse-click caret movement now uses non-intercepting caret events, suppressed during typing and synthetic insertion so normal prediction is not interrupted.
+
 ## v1.9.0
 
 - Safer acceptance: if you keep typing, move the cursor, or change focus after accepting a prediction, the deferred insertion is cancelled instead of scrambling your text or typing into the wrong field. Synthetic characters from an insertion are matched exactly, so fast real typing is no longer discarded from tracking or learned as fragments.
